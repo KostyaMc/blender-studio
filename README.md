@@ -1,4 +1,4 @@
-# Blender AI Studio 0.5.0
+# Blender AI Studio 0.6.0
 
 **English** · [Русский](README.ru.md)
 
@@ -6,7 +6,9 @@ A Blender extension for local procedural generation, scene inspection, and runni
 
 ## Development status
 
-Version 0.5.0 adds **Анимация и монтаж** (Animation and Editing) to the AI Studio sidebar. Object moves, character waves, orbit and dolly cameras, and camera cuts are implemented and covered by Blender integration tests. See [Animation and editing](#animation-and-editing) for the workflow.
+Version 0.6.0 adds **Внешние 3D-ресурсы** (External 3D Assets) to the AI Studio sidebar. You can import GLB, glTF, OBJ, and STL files exported by external generators and append editable assets from `.blend` libraries. See [External 3D assets](#external-3d-assets) for the workflow.
+
+The **Анимация и монтаж** (Animation and Editing) panel provides object moves, character waves, orbit and dolly cameras, and camera cuts. See [Animation and editing](#animation-and-editing) for the workflow.
 
 In Object Mode, open the 3D Viewport sidebar (N) → AI Studio → Персонажи и риггинг. Create a fox or robot at the 3D cursor, then switch the selected armature to Pose Mode and rotate a limb. The local Ollama assistant can generate a plan, validate its commands, and apply the reviewed plan in a single Undo step. The extension also removes empty generated collections after object deletion and when opening a file.
 
@@ -14,14 +16,16 @@ The assistant currently uses the same built-in generators and presets available 
 
 Another open task is to display characters and all other objects in a neutral color in Solid mode and show their colors and materials only in Material Preview, Rendered mode, and the final render.
 
-Next on the roadmap is scientific visualization. The roadmap also tracks per-part material editing.
+Two animation tasks remain open. Fix character movement so the rig follows the mesh, and remove the marker-based **Переключение камеры** (Camera Cut) action from the Animation and Editing panel.
+
+The [roadmap](ROADMAP.md) lists render analysis and automatic scene corrections for 0.7. The open tasks above, per-part material editing, and cloud adapters are planned for 1.0, the first stable release.
 
 ## Installation
 
 Requires Blender 5.1 or later. Tested with Blender 5.1.0 on Windows. No additional packages are required.
 
 1. In Blender, open **Edit → Preferences → Get Extensions**.
-2. In the top-right menu, choose **Install from Disk** and select **dist/blender_ai_studio-0.5.0.zip**. If needed, enable Blender AI Studio under **Add-ons**. To create the ZIP from source, follow the [build instructions](#development) below.
+2. In the top-right menu, choose **Install from Disk** and select **blender_ai_studio-0.6.0.zip** from the [GitHub release](https://github.com/KostyaMc/blender-studio/releases/tag/v0.6.0), or build it into `dist` using the [build instructions](#development). If needed, enable Blender AI Studio under **Add-ons**.
 3. In the **3D Viewport**, switch to **Object Mode**, press **N**, and select the **AI Studio** tab.
 
 ## Features
@@ -33,6 +37,15 @@ Requires Blender 5.1 or later. Tested with Blender 5.1.0 on Windows. No addition
 - **Lighting and cameras** offer five lighting presets. The camera can frame the entire scene or the active geometry object. Press **NumPad 0** to look through the active camera.
 - **Scene inspector** reports object, light, vertex, and polygon counts, lists materials, cameras, and collections, and shows the active object's dimensions. The JSON export includes object metadata, transforms, materials, hierarchy, and procedural collection settings.
 - **JSON commands** import one JSON object per file. Modifying or deleting an object or replacing its material requires confirmation. With Global Undo enabled, press **Ctrl+Z** to undo changes. Logs appear in Blender's system console.
+
+## External 3D assets
+
+In Object Mode, open **N → AI Studio → Внешние 3D-ресурсы**.
+
+- Choose **Импортировать 3D-модель** (Import 3D Model) to add a GLB, glTF, OBJ, or STL file to the current scene. Keep companion files such as textures, glTF buffers, and OBJ materials in the paths used by the export.
+- Choose **Добавить из .blend** (Append from .blend) and open a library file in the Blender file browser. Open **Collection**, **Object**, or **Material**, select the assets, and click **Append** to add editable local copies.
+
+Run external generators separately and import their exported files in this panel.
 
 ## Animation and editing
 
@@ -74,7 +87,7 @@ Empty generated collections are pruned after object deletion and when opening fi
 
 ## Limitations
 
-- Procedural tools work without Ollama. Cloud providers, MCP and external generator integrations are pending.
+- Procedural tools and asset imports work without Ollama. Cloud providers and MCP are pending.
 - The forest template changed in 0.2.0. A seed from 0.1.0 produces a different layout in 0.2.0. Existing Blender scenes retain their geometry.
 - Individual objects from the object generator receive one material. Trees in environment templates use separate material slots for trunks and needles.
 - The Solar System is a teaching model. One Blender unit represents one arbitrary unit. Body sizes and orbital radii are set independently. The model omits moons, inclinations, eccentricity, and orbital motion. The note about scale is included in the collection properties and JSON export.

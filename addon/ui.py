@@ -1,4 +1,4 @@
-"""Native Blender sidebar and JSON operators."""
+"""Native Blender sidebar, asset import, and JSON operators."""
 import json
 import logging
 from pathlib import Path
@@ -234,6 +234,48 @@ class StudioPanel:
         return context.mode == "OBJECT"
 
 
+class STUDIO_OT_import_model(bpy.types.Operator, ImportHelper):
+    bl_idname = "blender_ai_studio.import_model"
+    bl_label = "Импортировать 3D-модель"
+    bl_description = "Добавить модель GLB, glTF, OBJ или STL в текущую сцену"
+    bl_options = {"UNDO"}
+
+    filter_glob: StringProperty(default="*.glb;*.gltf;*.obj;*.stl", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return STUDIO_OT_command.poll(context)
+
+    def execute(self, _context):
+        path = Path(bpy.path.abspath(self.filepath))
+        importers = {
+            ".glb": bpy.ops.import_scene.gltf,
+            ".gltf": bpy.ops.import_scene.gltf,
+            ".obj": bpy.ops.wm.obj_import,
+            ".stl": bpy.ops.wm.stl_import,
+        }
+        importer = importers.get(path.suffix.lower())
+        if importer is None:
+            return _failure(self, "Выберите файл GLB, glTF, OBJ или STL")
+        try:
+            if not path.is_file():
+                return _failure(self, f"Файл не найден: {path.name}")
+            return importer("EXEC_DEFAULT", filepath=str(path))
+        except (OSError, RuntimeError) as error:
+            return _failure(self, error)
+
+
+class STUDIO_PT_external_assets(StudioPanel, bpy.types.Panel):
+    bl_label = "Внешние 3D-ресурсы"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, _context):
+        layout = self.layout
+        layout.operator_context = "INVOKE_DEFAULT"
+        layout.operator(STUDIO_OT_import_model.bl_idname, icon="IMPORT")
+        layout.operator("wm.append", text="Добавить из .blend", icon="APPEND_BLEND")
+
+
 class STUDIO_OT_motion(bpy.types.Operator):
     bl_idname = "blender_ai_studio.motion"
     bl_label = "Применить"
@@ -429,6 +471,7 @@ class STUDIO_PT_commands(StudioPanel, bpy.types.Panel):
 
 
 CLASSES = (StudioSettings, STUDIO_OT_character, STUDIO_PT_characters,
+           STUDIO_OT_import_model, STUDIO_PT_external_assets,
            STUDIO_OT_motion, STUDIO_PT_motion,
            STUDIO_OT_command, STUDIO_OT_import, STUDIO_OT_export,
            STUDIO_PT_objects, STUDIO_PT_materials, STUDIO_PT_scenes, STUDIO_PT_rigs,

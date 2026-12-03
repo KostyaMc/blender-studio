@@ -44,6 +44,53 @@ class IntegrationTests(unittest.TestCase):
         self.assertFalse(hasattr(bpy.types, "STUDIO_PT_objects"))
         addon.register()
 
+    def test_import_external_models(self):
+        bpy.ops.mesh.primitive_cube_add()
+        original = bpy.context.active_object
+        exporters = (
+            (".glb", bpy.ops.export_scene.gltf, {"export_format": "GLB"}),
+            (".gltf", bpy.ops.export_scene.gltf, {"export_format": "GLTF_SEPARATE"}),
+            (".obj", bpy.ops.wm.obj_export, {}),
+            (".stl", bpy.ops.wm.stl_export, {}),
+        )
+        with TemporaryDirectory() as directory:
+            for suffix, export, settings in exporters:
+                with self.subTest(suffix=suffix):
+                    path = str(Path(directory) / f"model{suffix}")
+                    self.assertEqual(export(filepath=path, **settings), {"FINISHED"})
+            for suffix, _, _ in exporters:
+                with self.subTest(suffix=suffix):
+                    path = str(Path(directory) / f"model{suffix}")
+                    before = set(bpy.context.scene.objects)
+                    result = bpy.ops.blender_ai_studio.import_model(filepath=path)
+                    self.assertEqual(result, {"FINISHED"})
+                    after = set(bpy.context.scene.objects)
+                    self.assertTrue(before <= after)
+                    imported, = after - before
+                    self.assertEqual(imported.type, "MESH")
+                    self.assertGreaterEqual(len(imported.data.polygons), 6)
+            for name in ("model.txt", "missing.glb"):
+                with self.assertRaises(RuntimeError):
+                    bpy.ops.blender_ai_studio.import_model(
+                        filepath=str(Path(directory) / name))
+        self.assertIn(original.name, bpy.context.scene.objects)
+
+    def test_append_external_collection(self):
+        collection = bpy.data.collections.new("Library collection")
+        object_ = bpy.data.objects.new("Library object", None)
+        collection.objects.link(object_)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "library.blend"
+            bpy.data.libraries.write(str(path), {collection})
+            bpy.data.collections.remove(collection)
+            bpy.data.objects.remove(object_)
+            result = bpy.ops.wm.append(directory=f"{path}/Collection/",
+                                       filename="Library collection")
+            self.assertEqual(result, {"FINISHED"})
+        imported = bpy.context.scene.collection.children["Library collection"]
+        self.assertIn("Library object", imported.objects)
+        self.assertIsNone(imported.library)
+
     def test_all_mesh_types_and_transforms(self):
         for kind in OBJECTS:
             with self.subTest(kind=kind):
