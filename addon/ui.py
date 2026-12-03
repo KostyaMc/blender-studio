@@ -220,6 +220,31 @@ class StudioPanel:
         return context.mode == "OBJECT"
 
 
+class STUDIO_OT_character(bpy.types.Operator):
+    bl_idname = "blender_ai_studio.character"
+    bl_label = "Создать персонажа с ригом"
+    bl_options = {"REGISTER", "UNDO"}
+
+    style: EnumProperty(name="Персонаж", items=_items({"fox": "Лисёнок", "robot": "Робот"}))
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT"
+
+    def execute(self, context):
+        from .characters import create_character
+        create_character(context, self.style == "robot")
+        return {"FINISHED"}
+
+
+class STUDIO_PT_characters(StudioPanel, bpy.types.Panel):
+    bl_label = "Персонажи и риггинг"
+
+    def draw(self, context):
+        for style, label in (("fox", "Создать лисёнка"), ("robot", "Создать робота")):
+            self.layout.operator(STUDIO_OT_character.bl_idname, text=label).style = style
+
+
 class STUDIO_PT_objects(StudioPanel, bpy.types.Panel):
     bl_label = "Генератор объектов"
 
@@ -335,7 +360,8 @@ class STUDIO_PT_commands(StudioPanel, bpy.types.Panel):
         self.layout.operator(STUDIO_OT_import.bl_idname, icon="IMPORT")
 
 
-CLASSES = (StudioSettings, STUDIO_OT_command, STUDIO_OT_import, STUDIO_OT_export,
+CLASSES = (StudioSettings, STUDIO_OT_character, STUDIO_PT_characters,
+           STUDIO_OT_command, STUDIO_OT_import, STUDIO_OT_export,
            STUDIO_PT_objects, STUDIO_PT_materials, STUDIO_PT_scenes, STUDIO_PT_rigs,
            STUDIO_PT_inspector, STUDIO_PT_commands)
 LOG_HANDLER = logging.StreamHandler()

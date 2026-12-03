@@ -1,4 +1,4 @@
-# Blender AI Studio 0.4.0
+# Blender AI Studio 0.4.1
 
 **English** · [Русский](README.ru.md)
 
@@ -6,7 +6,7 @@ A Blender extension for local procedural generation, scene inspection, and runni
 
 ## Development status
 
-Version 0.4.0 records the current extension before further fixes. The local Ollama assistant can generate a plan, validate its commands, and apply the reviewed plan in a single Undo step. The extension also removes empty generated collections after object deletion and when opening a file.
+In Object Mode, open the 3D Viewport sidebar (N) → AI Studio → Персонажи и риггинг. Create a fox or robot at the 3D cursor, then switch the selected armature to Pose Mode and rotate a limb. The local Ollama assistant can generate a plan, validate its commands, and apply the reviewed plan in a single Undo step. The extension also removes empty generated collections after object deletion and when opening a file.
 
 The assistant currently uses the same built-in generators and presets available without an AI prompt. The open task is to support creating objects and scenes from a text prompt when no preset covers the request. See the [roadmap](ROADMAP.md).
 
@@ -15,7 +15,7 @@ The assistant currently uses the same built-in generators and presets available 
 Requires Blender 5.1 or later. Tested with Blender 5.1.0 on Windows. No additional packages are required.
 
 1. In Blender, open **Edit → Preferences → Get Extensions**.
-2. In the top-right menu, choose **Install from Disk** and select **dist/blender_ai_studio-0.4.0.zip**. If needed, enable Blender AI Studio under **Add-ons**. To create the ZIP from source, follow the [build instructions](#development) below.
+2. In the top-right menu, choose **Install from Disk** and select **dist/blender_ai_studio-0.4.1.zip**. If needed, enable Blender AI Studio under **Add-ons**. To create the ZIP from source, follow the [build instructions](#development) below.
 3. In the **3D Viewport**, switch to **Object Mode**, press **N**, and select the **AI Studio** tab.
 
 ## Features
