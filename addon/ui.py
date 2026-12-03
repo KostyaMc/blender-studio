@@ -1,0 +1,339 @@
+"""Native Blender sidebar and JSON operators."""
+import json
+import logging
+from pathlib import Path
+
+import bpy
+from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty,
+                       IntProperty, PointerProperty, StringProperty)
+from bpy_extras.io_utils import ExportHelper, ImportHelper
+
+from .commands import DESTRUCTIVE, LIGHTING, MATERIALS, OBJECTS, SCENES, parse
+from .executor import LOGGER, execute
+from .geometry import DEFAULTS
+from .inspector import inspect
+from .materials import PRESETS
+from .rigs import BOUND_TYPES
+from .templates import LABELS, SOLAR_NOTE
+
+OBJECT_LABELS = dict(zip(OBJECTS, ("Куб", "Сфера", "Цилиндр", "Конус", "Плоскость",
+                                 "Тор", "Стол", "Стул", "Шкаф", "Здание", "Дерево")))
+MATERIAL_LABELS = dict(zip(MATERIALS, ("Металл", "Дерево", "Стекло", "Пластик",
+                                     "Камень", "Бетон", "Свечение")))
+LIGHT_LABELS = dict(zip(LIGHTING, ("Студийное", "Дневное", "Ночное",
+                                  "Кинематографическое", "Аварийное красное")))
+CONFIRM_LABELS = {"modify_object": "Изменить объект", "delete_object": "Удалить объект",
+                  "assign_material": "Заменить материалы"}
+
+
+def _items(labels):
+    return [(key, label, "") for key, label in labels.items()]
+
+
+def _object_changed(settings, _context):
+    settings.dimensions = DEFAULTS[settings.kind]
+
+
+def _material_changed(settings, _context):
+    color, roughness, metallic = PRESETS[settings.material]
+    settings.color, settings.roughness, settings.metallic = color, roughness, metallic
+
+
+class StudioSettings(bpy.types.PropertyGroup):
+    kind: EnumProperty(name="Тип", items=_items(OBJECT_LABELS), update=_object_changed)
+    object_name: StringProperty(name="Имя", maxlen=63)
+    dimensions: FloatVectorProperty(name="Размеры", size=3, default=(2, 2, 2),
+                                    min=.001, max=10000)
+    location: FloatVectorProperty(name="Положение", size=3, min=-10000, max=10000)
+    rotation: FloatVectorProperty(name="Вращение (°)", size=3, min=-36000, max=36000)
+    detail: IntProperty(name="Детализация", default=24, min=6, max=64)
+    material: EnumProperty(name="Пресет", items=_items(MATERIAL_LABELS), default="plastic",
+                           update=_material_changed)
+    color: FloatVectorProperty(name="Цвет", size=4, subtype="COLOR", min=0, max=1,
+                               default=PRESETS["plastic"][0])
+    roughness: FloatProperty(name="Шероховатость", default=.29, min=0, max=1)
+    metallic: FloatProperty(name="Металличность", min=0, max=1)
+    ior: FloatProperty(name="Показатель преломления", default=1.45, min=1, max=3)
+    strength: FloatProperty(name="Яркость", default=3, min=0, max=100)
+    template: EnumProperty(name="Шаблон", items=_items(LABELS))
+    seed: IntProperty(name="Seed", default=0)
+    lighting: EnumProperty(name="Пресет", items=_items(LIGHT_LABELS))
+    camera_selected: BoolProperty(name="По активному объекту", default=False)
+
+
+def _settings_command(context, operation):
+    settings = context.scene.blender_ai_studio
+    surface = dict(material=settings.material, color=list(settings.color),
+                   roughness=settings.roughness, metallic=settings.metallic,
+                   ior=settings.ior, strength=settings.strength)
+    if operation == "create_object":
+        dimensions = list(settings.dimensions)
+        command = dict(action=operation, object_type=settings.kind, parameters=dict(
+            **surface, dimensions=dimensions, location=list(settings.location),
+            rotation=list(settings.rotation), detail=settings.detail))
+        if settings.object_name:
+            command["name"] = settings.object_name
+        return command
+    if operation == "assign_material":
+        return dict(action=operation, name=context.active_object.name, parameters=surface)
+    if operation == "create_light":
+        return dict(action=operation, parameters={"preset": settings.lighting})
+    if operation == "create_camera":
+        params = {"target": context.active_object.name} if settings.camera_selected else {}
+        return dict(action=operation, parameters=params)
+    return dict(action=operation, parameters={"template": settings.template, "seed": settings.seed})
+
+
+def _failure(operator, error):
+    operator.report({"ERROR"}, str(error))
+    return {"CANCELLED"}
+
+
+class STUDIO_OT_command(bpy.types.Operator):
+    bl_idname = "blender_ai_studio.command"
+    bl_label = "Выполнить команду"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    operation: EnumProperty(items=_items({
+        "create_object": "Создать объект", "generate_scene": "Создать сцену",
+        "assign_material": "Назначить материал", "create_light": "Добавить свет",
+        "create_camera": "Кадрировать",
+    }), options={"SKIP_SAVE"})
+    payload: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and context.scene is not None
+
+    def _command(self, context):
+        return parse(self.payload) if self.payload else _settings_command(context, self.operation)
+
+    def invoke(self, context, _event):
+        try:
+            command = self._command(context)
+            if command["action"] in DESTRUCTIVE:
+                target = context.scene.objects.get(command["name"])
+                if target is None:
+                    raise ValueError(f'В сцене нет объекта «{command["name"]}»')
+                if bpy.app.background:
+                    raise ValueError("Операция требует подтверждения в интерфейсе Blender")
+                self.payload = json.dumps(command, ensure_ascii=False)
+                self._pending_target = (context.scene.session_uid, target.session_uid)
+                action = CONFIRM_LABELS[command["action"]]
+                return context.window_manager.invoke_confirm(
+                    self, _event, title=action, message=f"Объект «{target.name}»",
+                    confirm_text=action, icon="QUESTION", translate=False,
+                )
+        except (ValueError, AttributeError) as error:
+            return _failure(self, error)
+        return self.execute(context)
+
+    def execute(self, context):
+        try:
+            command = self._command(context)
+            confirmed = False
+            if command["action"] in DESTRUCTIVE and hasattr(self, "_pending_target"):
+                target = context.scene.objects.get(command["name"])
+                expected = self._pending_target
+                del self._pending_target
+                confirmed = bool(target and expected == (context.scene.session_uid,
+                                                          target.session_uid))
+            result = execute(context, command, confirmed=confirmed)
+        except Exception as error:
+            return _failure(self, error)
+        action = command["action"]
+        if action == "inspect_scene":
+            counts = result["counts"]
+            message = f"Объекты: {counts['objects']}, вершины: {counts['vertices']}, полигоны: {counts['polygons']}"
+        elif action == "generate_scene" and result.get("scale_note"):
+            message = result["scale_note"]
+        else:
+            message = f"Выполнено: {action}"
+        self.report({"INFO"}, message)
+        return {"FINISHED"}
+
+
+class STUDIO_OT_import(bpy.types.Operator, ImportHelper):
+    bl_idname = "blender_ai_studio.import_json"
+    bl_label = "Импортировать команду"
+    filename_ext = ".json"
+    filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return STUDIO_OT_command.poll(context)
+
+    def execute(self, _context):
+        try:
+            with Path(self.filepath).open("rb") as stream:
+                command = parse(stream.read(65537))
+            result = bpy.ops.blender_ai_studio.command("INVOKE_DEFAULT",
+                                                       payload=json.dumps(command))
+        except (OSError, ValueError, RuntimeError) as error:
+            return _failure(self, error)
+        return {"CANCELLED"} if "CANCELLED" in result else {"FINISHED"}
+
+
+class STUDIO_OT_export(bpy.types.Operator, ExportHelper):
+    bl_idname = "blender_ai_studio.export_json"
+    bl_label = "Экспортировать описание сцены"
+    filename_ext = ".json"
+    filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
+
+    def execute(self, context):
+        try:
+            snapshot = execute(context, {"action": "inspect_scene"})
+            Path(self.filepath).write_text(json.dumps(snapshot, ensure_ascii=False, indent=2,
+                                                      allow_nan=False), encoding="utf-8")
+        except (OSError, ValueError) as error:
+            return _failure(self, error)
+        self.report({"INFO"}, "Описание экспортировано")
+        return {"FINISHED"}
+
+
+def _button(layout, operation, label, icon="NONE"):
+    layout.operator_context = "INVOKE_DEFAULT"
+    layout.operator(STUDIO_OT_command.bl_idname, text=label, icon=icon).operation = operation
+
+
+class StudioPanel:
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "AI Studio"
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT"
+
+
+class STUDIO_PT_objects(StudioPanel, bpy.types.Panel):
+    bl_label = "Генератор объектов"
+
+    def draw(self, context):
+        settings = context.scene.blender_ai_studio
+        layout = self.layout
+        for key in ("kind", "object_name"):
+            layout.prop(settings, key)
+        if settings.kind == "plane":
+            row = layout.row(align=True)
+            row.prop(settings, "dimensions", index=0, text="X")
+            row.prop(settings, "dimensions", index=1, text="Y")
+        else:
+            layout.prop(settings, "dimensions")
+        for key in ("location", "rotation"):
+            layout.prop(settings, key)
+        if settings.kind in {"sphere", "cylinder", "cone", "torus", "tree"}:
+            layout.prop(settings, "detail")
+        layout.prop(settings, "material", text="Материал")
+        _button(layout, "create_object", "Создать объект", "ADD")
+
+
+class STUDIO_PT_materials(StudioPanel, bpy.types.Panel):
+    bl_label = "Материалы"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        settings = context.scene.blender_ai_studio
+        layout = self.layout
+        for key in ("material", "color", "roughness", "metallic"):
+            layout.prop(settings, key)
+        if settings.material == "glass":
+            layout.prop(settings, "ior")
+        if settings.material == "emission":
+            layout.prop(settings, "strength")
+        row = layout.row()
+        row.enabled = bool(context.active_object and context.active_object.type == "MESH")
+        _button(row, "assign_material", "Назначить активному объекту", "MATERIAL")
+
+
+class STUDIO_PT_scenes(StudioPanel, bpy.types.Panel):
+    bl_label = "Генератор сцен"
+
+    def draw(self, context):
+        settings = context.scene.blender_ai_studio
+        layout = self.layout
+        layout.prop(settings, "template")
+        layout.prop(settings, "seed")
+        if settings.template == "solar":
+            layout.label(text="Условные размеры и орбиты", icon="INFO")
+        _button(layout, "generate_scene", "Создать сцену", "OUTLINER_COLLECTION")
+
+
+class STUDIO_PT_rigs(StudioPanel, bpy.types.Panel):
+    bl_label = "Свет и камера"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        settings = context.scene.blender_ai_studio
+        layout = self.layout
+        layout.prop(settings, "lighting")
+        _button(layout, "create_light", "Добавить свет", "LIGHT_AREA")
+        layout.separator()
+        layout.prop(settings, "camera_selected")
+        row = layout.row()
+        row.enabled = not settings.camera_selected or bool(
+            context.active_object and context.active_object.type in BOUND_TYPES)
+        _button(row, "create_camera", "Кадрировать", "CAMERA_DATA")
+
+
+def _draw_collection(layout, collection, depth=0):
+    row = layout.row()
+    for _ in range(depth):
+        row.separator()
+    row.label(text=collection.name, icon="OUTLINER_COLLECTION")
+    for child in collection.children:
+        _draw_collection(layout, child, depth + 1)
+
+
+class STUDIO_PT_inspector(StudioPanel, bpy.types.Panel):
+    bl_label = "Инспектор сцены"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        snapshot = inspect(context.scene, context.active_object)
+        layout = self.layout
+        labels = {"objects": "Объекты", "vertices": "Вершины",
+                  "polygons": "Полигоны", "lights": "Источники света"}
+        for key, label in labels.items():
+            layout.label(text=f"{label}: {snapshot['counts'][key]}")
+        for key, title, icon in (("materials", "Материалы", "MATERIAL"),
+                                 ("cameras", "Камеры", "CAMERA_DATA")):
+            box = layout.box()
+            box.label(text=title, icon=icon)
+            for name in snapshot[key]:
+                box.label(text=name)
+        _draw_collection(layout, context.scene.collection)
+        if active := snapshot["active_object"]:
+            box = layout.box()
+            box.label(text=f"{active['name']} · {active['type']}")
+            box.label(text="Размеры: " + " × ".join(f"{d:.2f}" for d in active["dimensions"]))
+        layout.operator(STUDIO_OT_export.bl_idname, icon="EXPORT")
+
+
+class STUDIO_PT_commands(StudioPanel, bpy.types.Panel):
+    bl_label = "JSON-команды"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, _context):
+        self.layout.operator(STUDIO_OT_import.bl_idname, icon="IMPORT")
+
+
+CLASSES = (StudioSettings, STUDIO_OT_command, STUDIO_OT_import, STUDIO_OT_export,
+           STUDIO_PT_objects, STUDIO_PT_materials, STUDIO_PT_scenes, STUDIO_PT_rigs,
+           STUDIO_PT_inspector, STUDIO_PT_commands)
+LOG_HANDLER = logging.StreamHandler()
+LOG_HANDLER.setFormatter(logging.Formatter("[AI Studio] %(levelname)s %(message)s"))
+
+
+def register():
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.blender_ai_studio = PointerProperty(type=StudioSettings)
+    LOGGER.addHandler(LOG_HANDLER)
+
+
+def unregister():
+    LOGGER.removeHandler(LOG_HANDLER)
+    del bpy.types.Scene.blender_ai_studio
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)

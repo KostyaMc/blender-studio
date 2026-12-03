@@ -1,0 +1,157 @@
+"""Run in Blender with --background --factory-startup --python-exit-code 1."""
+import json
+from itertools import product
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import bpy
+from bpy_extras.object_utils import world_to_camera_view
+from mathutils import Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import addon
+from addon import executor
+from addon.commands import LIGHTING, MATERIALS, OBJECTS, SCENES
+from addon.rigs import bounds
+
+
+def execute(action, **command):
+    return executor.execute(bpy.context, {"action": action, **command})
+
+
+class IntegrationTests(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        addon.register()
+        self.addCleanup(addon.unregister)
+
+    def test_registration_and_native_operator(self):
+        scene = bpy.context.scene
+        self.assertTrue(hasattr(scene, "blender_ai_studio"))
+        scene.blender_ai_studio.kind = "torus"
+        self.assertEqual(tuple(scene.blender_ai_studio.dimensions), (2, 2, .5))
+        self.assertEqual(bpy.ops.blender_ai_studio.command(operation="create_object"),
+                         {"FINISHED"})
+        self.assertIn("Torus", scene.objects)
+        addon.unregister()
+        self.assertFalse(hasattr(scene, "blender_ai_studio"))
+        self.assertFalse(hasattr(bpy.types, "STUDIO_PT_objects"))
+        addon.register()
+
+    def test_all_mesh_types_and_transforms(self):
+        for kind in OBJECTS:
+            with self.subTest(kind=kind):
+                obj = execute("create_object", object_type=kind, name=f"Test {kind}",
+                              parameters={"dimensions": [3, 2, 1], "detail": 13,
+                                          "rotation": [0, 0, 90], "location": [2, 3, 4]})
+                self.assertGreater(len(obj.data.polygons), 0)
+                self.assertEqual(tuple(obj.location), (2, 3, 4))
+                self.assertAlmostEqual(obj.rotation_euler.z, 1.570796, places=5)
+                for i, size in enumerate((3, 2, 0 if kind == "plane" else 1)):
+                    coords = [vert.co[i] for vert in obj.data.vertices]
+                    self.assertAlmostEqual(max(coords) - min(coords), size, places=5)
+
+    def test_materials_and_shared_mesh(self):
+        obj = execute("create_object", object_type="cube")
+        other = bpy.data.objects.new("Shared Mesh", obj.data)
+        bpy.context.collection.objects.link(other)
+        original = other.data.materials[0]
+        self.assertRaises(ValueError, execute, "assign_material", name=obj.name)
+        for material in MATERIALS:
+            executor.execute(bpy.context, {"action": "assign_material", "name": obj.name,
+                                          "parameters": {"material": material, "roughness": .61}},
+                             confirmed=True)
+            result = obj.data.materials[0]
+            self.assertIsNotNone(result.node_tree)
+            shader = next(node for node in result.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
+            self.assertAlmostEqual(shader.inputs["Roughness"].default_value, .61, places=5)
+        self.assertEqual(other.data.materials[0], original)
+        self.assertNotEqual(obj.data, other.data)
+
+    def test_lighting_and_camera_framing(self):
+        obj = execute("create_object", object_type="building", parameters={"location": [30, 20, -4]})
+        for preset in LIGHTING:
+            rig = execute("create_light", parameters={"preset": preset})
+            self.assertGreaterEqual(len(rig.objects), 2)
+            self.assertTrue(all(o.type == "LIGHT" and o.data.energy > 0 for o in rig.objects))
+        scene = bpy.context.scene
+        for width, height in [(1920, 1080), (720, 1280)]:
+            scene.render.resolution_x, scene.render.resolution_y = width, height
+            cam = execute("create_camera", parameters={"target": obj.name})
+            bpy.context.view_layer.update()
+            box = bounds([obj], bpy.context.evaluated_depsgraph_get())
+            self.assertEqual(scene.camera, cam)
+            for corner in product(*zip(*box)):
+                p = world_to_camera_view(scene, cam, Vector(corner))
+                self.assertTrue(0 < p.x < 1 and 0 < p.y < 1 and p.z > 0, p)
+
+    def test_scene_templates_preserve_objects_and_seed(self):
+        original = execute("create_object", object_type="cube", name="Keep")
+        for template in SCENES:
+            first = execute("generate_scene", parameters={"template": template, "seed": 42})
+            second = execute("generate_scene", parameters={"template": template, "seed": 42})
+            self.assertEqual(first["seed"], 42)
+            self.assertEqual(len(first.all_objects), len(second.all_objects))
+            for a, b in zip(first.all_objects, second.all_objects, strict=True):
+                self.assertEqual(a.type, b.type)
+                self.assertEqual(tuple(a.location), tuple(b.location))
+                if a.type in {"MESH", "CURVE"}:
+                    self.assertGreater(len(a.data.materials), 0)
+            self.assertGreaterEqual(len(first.children), 4)
+            self.assertIn(bpy.context.scene.camera.name, second.all_objects)
+            self.assertTrue(any(x.type == "LIGHT" for x in first.all_objects))
+            self.assertIn(original.name, bpy.context.scene.objects)
+            if template == "solar":
+                self.assertIn("условная единица", first["scale_note"])
+
+    def test_inspection_and_file_operators(self):
+        with TemporaryDirectory() as folder:
+            filename = Path(folder) / "command.json"
+            filename.write_text('{"action":"create_object","object_type":"cube","name":"Imported"}')
+            self.assertEqual(bpy.ops.blender_ai_studio.import_json(filepath=str(filename)),
+                             {"FINISHED"})
+            obj = bpy.context.scene.objects["Imported"]
+            bpy.context.view_layer.objects.active = obj
+            snapshot = execute("inspect_scene")
+            self.assertEqual(snapshot["counts"], dict(objects=1, vertices=8, polygons=6, lights=0))
+            self.assertEqual(snapshot["active_object"]["name"], "Imported")
+            self.assertIn("Imported", snapshot["collections"]["objects"])
+            self.assertEqual(len(snapshot["materials"]), 1)
+            export = Path(folder) / "scene.json"
+            self.assertEqual(bpy.ops.blender_ai_studio.export_json(filepath=str(export)),
+                             {"FINISHED"})
+            self.assertEqual(json.loads(export.read_text(encoding="utf-8")), snapshot)
+
+    def test_modification_and_deletion_require_confirmation(self):
+        obj = execute("create_object", object_type="cube")
+        change = {"action": "modify_object", "name": obj.name,
+                  "parameters": {"location": [7, 0, 0], "new_name": "Modified"}}
+        with self.assertRaises(ValueError):
+            executor.execute(bpy.context, change)
+        executor.execute(bpy.context, change, confirmed=True)
+        self.assertEqual(obj.name, "Modified")
+        self.assertEqual(obj.location.x, 7)
+        with self.assertRaisesRegex(RuntimeError, "подтверждения"):
+            bpy.ops.blender_ai_studio.command(payload='{"action":"delete_object","name":"Modified"}')
+        self.assertIn("Modified", bpy.context.scene.objects)
+        executor.execute(bpy.context, {"action": "delete_object", "name": obj.name}, confirmed=True)
+        self.assertNotIn("Modified", bpy.context.scene.objects)
+
+    def test_failed_creation_cleans_up_new_data(self):
+        original = execute("create_object", object_type="cube")
+        with patch("addon.templates.make_camera", side_effect=RuntimeError("Camera failed")):
+            with self.assertRaisesRegex(RuntimeError, "Camera failed"):
+                execute("generate_scene", parameters={"template": "solar"})
+        self.assertEqual(list(bpy.context.scene.objects), [original])
+        self.assertEqual(len(bpy.data.curves), 0)
+
+
+if __name__ == "__main__":
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(IntegrationTests))
+    if not result.wasSuccessful():
+        raise RuntimeError("Blender integration tests failed")

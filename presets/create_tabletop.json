@@ -1,0 +1,10 @@
+{
+  "action": "create_object",
+  "object_type": "cube",
+  "name": "Laboratory_Table",
+  "parameters": {
+    "location": [0, 0, 1],
+    "dimensions": [2, 1, 0.1],
+    "material": "metal"
+  }
+}
