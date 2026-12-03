@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "blender_ai_studio"
-version = "0.2.0"
+version = "0.4.0"
 name = "Blender AI Studio"
 tagline = "Create and inspect editable procedural scenes"
 maintainer = "Blender AI Studio contributors"
@@ -10,3 +10,4 @@ license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
 files = "Import JSON commands and export scene descriptions"
+network = "Connect to a local Ollama server on loopback for plan generation"

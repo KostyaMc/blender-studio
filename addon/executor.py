@@ -5,6 +5,7 @@ from math import radians
 import bpy
 
 from .commands import DESTRUCTIVE, validate
+from .cleanup import purge_empty
 from .geometry import make_object
 from .inspector import inspect
 from .materials import make_material
@@ -59,6 +60,7 @@ def _execute(context, command):
         raise ValueError("Операция недоступна для связанного или общего объекта")
     if action == "delete_object":
         bpy.data.objects.remove(obj, do_unlink=True)
+        purge_empty()
     elif action == "assign_material":
         if obj.type != "MESH":
             raise ValueError("Материал можно назначить только меш-объекту")

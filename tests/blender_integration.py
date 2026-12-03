@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import addon
 from addon import executor
+from addon.assistant import apply_plan
+from addon.cleanup import _cleanup_timer, _schedule, purge_empty
 from addon.commands import LIGHTING, MATERIALS, OBJECTS, SCENES
 from addon.rigs import bounds
 
@@ -151,6 +153,57 @@ class IntegrationTests(unittest.TestCase):
             for tree in trees.objects:
                 self.assertEqual(len(tree.data.materials), 2)
                 self.assertEqual({p.material_index for p in tree.data.polygons}, {0, 1})
+
+    def test_cleanup_after_native_delete_and_legacy_collections(self):
+        context = bpy.context
+        scene = context.scene
+        parent = scene.collection
+        user = bpy.data.collections.new("Личная пустая коллекция")
+        parent.children.link(user)
+        legacy = bpy.data.collections.new("AI Studio · Лес Low Poly [36].001")
+        parent.children.link(legacy)
+        legacy["template"], legacy["seed"] = "forest", 36
+        legacy.children.link(bpy.data.collections.new("Камни.001"))
+        tree_root = execute("generate_scene", parameters={"template": "forest", "density": 0})
+        tree_root_name = tree_root.name
+        for obj in tuple(tree_root.all_objects):
+            obj.select_set(True)
+        self.assertIn(_schedule, bpy.app.handlers.depsgraph_update_post)
+        self.assertEqual(bpy.ops.object.delete(), {"FINISHED"})
+        self.assertIsNone(_cleanup_timer())
+        self.assertNotIn(tree_root_name, bpy.data.collections)
+        self.assertNotIn("AI Studio · Лес Low Poly [36].001", bpy.data.collections)
+        self.assertIn(user.name, parent.children)
+
+    def test_cleanup_preserves_user_branches_and_filled_collections(self):
+        scene = bpy.context.scene
+        root = execute("generate_scene", parameters={"template": "coast", "density": 0})
+        water = next(c for c in root.children if c.name.startswith("Вода"))
+        user = bpy.data.collections.new("Моя коллекция")
+        water.children.link(user)
+        sea = water.objects[0]
+        execute("create_object", object_type="cube", name="Keep")
+        executor.execute(bpy.context, {"action": "delete_object", "name": sea.name}, confirmed=True)
+        self.assertIn(user.name, water.children)
+        self.assertIn("Keep", scene.objects)
+        self.assertEqual(purge_empty(), 0)
+        water.children.unlink(user)
+        self.assertEqual(purge_empty(), 1)
+
+    def test_ai_plan_apply_and_rollback(self):
+        original = execute("create_object", object_type="cube", name="Keep")
+        camera = execute("create_camera")
+        plan = [{"action": "create_object", "object_type": "cone", "name": "Proposal"},
+                {"action": "create_camera", "parameters": {"target": "Proposal"}},
+                {"action": "create_camera", "parameters": {"target": "Missing"}}]
+        with self.assertRaises(ValueError):
+            apply_plan(bpy.context, plan)
+        self.assertEqual(set(bpy.context.scene.objects), {original, camera})
+        self.assertEqual(bpy.context.scene.camera, camera)
+        apply_plan(bpy.context, plan[:2])
+        self.assertIn("Proposal", bpy.context.scene.objects)
+        self.assertNotEqual(bpy.context.scene.camera, camera)
+        self.assertTrue(hasattr(bpy.types.WindowManager, "blender_ai_assistant"))
 
     def test_modification_and_deletion_require_confirmation(self):
         obj = execute("create_object", object_type="cube")
