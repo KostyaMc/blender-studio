@@ -1,4 +1,4 @@
-# Blender AI Studio 0.4.1
+# Blender AI Studio 0.5.0
 
 **English** · [Русский](README.ru.md)
 
@@ -6,16 +6,22 @@ A Blender extension for local procedural generation, scene inspection, and runni
 
 ## Development status
 
+Version 0.5.0 adds **Анимация и монтаж** (Animation and Editing) to the AI Studio sidebar. Object moves, character waves, orbit and dolly cameras, and camera cuts are implemented and covered by Blender integration tests. See [Animation and editing](#animation-and-editing) for the workflow.
+
 In Object Mode, open the 3D Viewport sidebar (N) → AI Studio → Персонажи и риггинг. Create a fox or robot at the 3D cursor, then switch the selected armature to Pose Mode and rotate a limb. The local Ollama assistant can generate a plan, validate its commands, and apply the reviewed plan in a single Undo step. The extension also removes empty generated collections after object deletion and when opening a file.
 
 The assistant currently uses the same built-in generators and presets available without an AI prompt. The open task is to support creating objects and scenes from a text prompt when no preset covers the request. See the [roadmap](ROADMAP.md).
+
+Another open task is to display characters and all other objects in a neutral color in Solid mode and show their colors and materials only in Material Preview, Rendered mode, and the final render.
+
+Next on the roadmap is scientific visualization. The roadmap also tracks per-part material editing.
 
 ## Installation
 
 Requires Blender 5.1 or later. Tested with Blender 5.1.0 on Windows. No additional packages are required.
 
 1. In Blender, open **Edit → Preferences → Get Extensions**.
-2. In the top-right menu, choose **Install from Disk** and select **dist/blender_ai_studio-0.4.1.zip**. If needed, enable Blender AI Studio under **Add-ons**. To create the ZIP from source, follow the [build instructions](#development) below.
+2. In the top-right menu, choose **Install from Disk** and select **dist/blender_ai_studio-0.5.0.zip**. If needed, enable Blender AI Studio under **Add-ons**. To create the ZIP from source, follow the [build instructions](#development) below.
 3. In the **3D Viewport**, switch to **Object Mode**, press **N**, and select the **AI Studio** tab.
 
 ## Features
@@ -27,6 +33,17 @@ Requires Blender 5.1 or later. Tested with Blender 5.1.0 on Windows. No addition
 - **Lighting and cameras** offer five lighting presets. The camera can frame the entire scene or the active geometry object. Press **NumPad 0** to look through the active camera.
 - **Scene inspector** reports object, light, vertex, and polygon counts, lists materials, cameras, and collections, and shows the active object's dimensions. The JSON export includes object metadata, transforms, materials, hierarchy, and procedural collection settings.
 - **JSON commands** import one JSON object per file. Modifying or deleting an object or replacing its material requires confirmation. With Global Undo enabled, press **Ctrl+Z** to undo changes. Logs appear in Blender's system console.
+
+## Animation and editing
+
+Open **N → AI Studio → Анимация и монтаж** in Object Mode.
+
+- **Move an object**. Select the object, choose **Перемещение объекта**, set the start and end frames, and enter an XYZ offset. For a parented object, the offset uses the parent's coordinate system.
+- **Animate a wave**. Select the fox or robot armature and choose **Приветствие персонажа**. The hand returns to the starting pose on the end frame.
+- **Move a camera**. Choose **Облёт камеры** for a full orbit or **Наезд камеры** for a dolly in. Enable **По активному объекту** to frame the active object and its descendants. Framing uses the bounds at the current frame. The new camera becomes active in scenes without camera markers.
+- **Cut to a camera**. Select a camera in the Outliner, choose **Переключение камеры**, and set the cut frame. Repeat with another camera for the next shot.
+
+Play the sequence in the Timeline or press **NumPad 0** to preview through the active camera. Edit the generated Actions in Blender's Dope Sheet or Graph Editor and move cuts in the Timeline. Set the scene's playback and render range as needed. Move and wave presets require an object with no existing Action, NLA tracks, or drivers. These tools are available through the sidebar.
 
 ## Examples
 

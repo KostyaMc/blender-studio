@@ -8,6 +8,7 @@ from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorPro
                        IntProperty, PointerProperty, StringProperty)
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
+from . import animation
 from .commands import (DESTRUCTIVE, DISTRIBUTIONS, ENVIRONMENT_DEFAULTS, ENVIRONMENTS,
                        LIGHTING, MATERIALS, OBJECTS, parse)
 from .executor import LOGGER, execute
@@ -26,6 +27,13 @@ LIGHT_LABELS = dict(zip(LIGHTING, ("Студийное", "Дневное", "Но
 CONFIRM_LABELS = {"modify_object": "Изменить объект", "delete_object": "Удалить объект",
                   "assign_material": "Заменить материалы"}
 DISTRIBUTION_LABELS = dict(zip(DISTRIBUTIONS, ("Природное", "Равномерное", "Группами")))
+MOTION_LABELS = {
+    "move": "Перемещение объекта",
+    "wave": "Приветствие персонажа",
+    "orbit": "Облёт камеры",
+    "dolly": "Наезд камеры",
+    "shot": "Переключение камеры",
+}
 
 
 def _items(labels):
@@ -42,6 +50,12 @@ def _material_changed(settings, _context):
 
 
 class StudioSettings(bpy.types.PropertyGroup):
+    motion: EnumProperty(name="Действие", items=_items(MOTION_LABELS))
+    motion_start: IntProperty(name="Начальный кадр", default=1, min=-1048574, max=1048574)
+    motion_end: IntProperty(name="Конечный кадр", default=120, min=-1048574, max=1048574)
+    motion_offset: FloatVectorProperty(name="Смещение (XYZ)",
+                                        size=3, default=(2, 0, 0), min=-10000, max=10000)
+    motion_selected: BoolProperty(name="По активному объекту", default=False)
     kind: EnumProperty(name="Тип", items=_items(OBJECT_LABELS), update=_object_changed)
     object_name: StringProperty(name="Имя", maxlen=63)
     dimensions: FloatVectorProperty(name="Размеры", size=3, default=(2, 2, 2),
@@ -220,6 +234,60 @@ class StudioPanel:
         return context.mode == "OBJECT"
 
 
+class STUDIO_OT_motion(bpy.types.Operator):
+    bl_idname = "blender_ai_studio.motion"
+    bl_label = "Применить"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and context.scene.is_editable
+
+    def execute(self, context):
+        scene = context.scene
+        settings = scene.blender_ai_studio
+        kind = settings.motion
+        start, end = settings.motion_start, settings.motion_end
+        try:
+            if kind == "shot":
+                animation.add_shot(context, start)
+            else:
+                if end <= start:
+                    raise ValueError("Конечный кадр должен быть после начального")
+                if kind == "move":
+                    animation.move_object(context, start, end, settings.motion_offset)
+                elif kind == "wave":
+                    animation.wave_character(context, start, end)
+                else:
+                    animation.camera_move(context, start, end, orbit=kind == "orbit",
+                                          selected=settings.motion_selected)
+        except (RuntimeError, ValueError) as error:
+            return _failure(self, error)
+        scene.frame_set(scene.frame_current, subframe=scene.frame_subframe)
+        return {"FINISHED"}
+
+
+class STUDIO_PT_motion(StudioPanel, bpy.types.Panel):
+    bl_label = "Анимация и монтаж"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.blender_ai_studio
+        layout.prop(settings, "motion")
+        kind = settings.motion
+        if kind == "shot":
+            layout.prop(settings, "motion_start", text="Кадр переключения")
+        else:
+            layout.prop(settings, "motion_start")
+            layout.prop(settings, "motion_end")
+        if kind == "move":
+            layout.prop(settings, "motion_offset")
+        elif kind in {"orbit", "dolly"}:
+            layout.prop(settings, "motion_selected")
+        layout.operator(STUDIO_OT_motion.bl_idname, text=MOTION_LABELS[kind])
+
+
 class STUDIO_OT_character(bpy.types.Operator):
     bl_idname = "blender_ai_studio.character"
     bl_label = "Создать персонажа с ригом"
@@ -361,6 +429,7 @@ class STUDIO_PT_commands(StudioPanel, bpy.types.Panel):
 
 
 CLASSES = (StudioSettings, STUDIO_OT_character, STUDIO_PT_characters,
+           STUDIO_OT_motion, STUDIO_PT_motion,
            STUDIO_OT_command, STUDIO_OT_import, STUDIO_OT_export,
            STUDIO_PT_objects, STUDIO_PT_materials, STUDIO_PT_scenes, STUDIO_PT_rigs,
            STUDIO_PT_inspector, STUDIO_PT_commands)

@@ -91,6 +91,81 @@ class IntegrationTests(unittest.TestCase):
                 p = world_to_camera_view(scene, cam, Vector(corner))
                 self.assertTrue(0 < p.x < 1 and 0 < p.y < 1 and p.z > 0, p)
 
+    def test_motion_presets_and_existing_action(self):
+        context = bpy.context
+        scene = context.scene
+        settings = scene.blender_ai_studio
+        settings.motion_start, settings.motion_end = 10, 50
+        obj = execute("create_object", object_type="cube", parameters={"location": [5, 2, 1]})
+        context.view_layer.objects.active = obj
+        settings.motion_offset = (3, -2, 1)
+        self.assertEqual(bpy.ops.blender_ai_studio.motion(), {"FINISHED"})
+        action = obj.animation_data.action
+        for frame, position in [(10, (5, 2, 1)), (30, (6.5, 1, 1.5)), (50, (8, 0, 2))]:
+            scene.frame_set(frame)
+            for value, expected in zip(obj.location, position, strict=True):
+                self.assertAlmostEqual(value, expected)
+        with self.assertRaisesRegex(RuntimeError, "уже есть анимация"):
+            bpy.ops.blender_ai_studio.motion()
+        self.assertEqual(obj.animation_data.action, action)
+
+        settings.motion = "wave"
+        for style in ("fox", "robot"):
+            with self.subTest(style=style):
+                self.assertEqual(bpy.ops.blender_ai_studio.character(style=style), {"FINISHED"})
+                rig = context.active_object
+                hand = rig.pose.bones["Hand.L"]
+                rest = hand.tail.copy()
+                self.assertEqual(bpy.ops.blender_ai_studio.motion(), {"FINISHED"})
+                scene.frame_set(26)
+                self.assertGreater(hand.tail.z, rest.z + .35)
+                scene.frame_set(50)
+                self.assertLess((hand.tail - rest).length, .001)
+
+    def test_camera_moves_and_cuts_through_sidebar_operator(self):
+        context = bpy.context
+        scene = context.scene
+        settings = scene.blender_ai_studio
+        obj = execute("create_object", object_type="cube", parameters={
+            "location": [30, 20, -4], "dimensions": [5, 2, 4],
+        })
+        context.view_layer.objects.active = obj
+        scene.render.resolution_x, scene.render.resolution_y = 720, 1280
+        settings.motion_selected = True
+        settings.motion_start, settings.motion_end = 10, 50
+        box = bounds([obj], context.evaluated_depsgraph_get())
+        cameras = []
+        for kind in ("orbit", "dolly"):
+            settings.motion = kind
+            self.assertEqual(bpy.ops.blender_ai_studio.motion(), {"FINISHED"})
+            camera = scene.camera
+            cameras.append(camera)
+            positions = []
+            for frame in (10, 20, 35, 50):
+                scene.frame_set(frame)
+                positions.append(camera.matrix_world.translation.copy())
+                for corner in product(*zip(*box)):
+                    p = world_to_camera_view(scene, camera, Vector(corner))
+                    self.assertTrue(0 < p.x < 1 and 0 < p.y < 1 and p.z > 0, p)
+            self.assertGreater((positions[0] - positions[1]).length, .1)
+            if kind == "orbit":
+                self.assertLess((positions[0] - positions[-1]).length, .001)
+            else:
+                self.assertGreater((positions[0] - obj.location).length,
+                                   (positions[-1] - obj.location).length)
+
+        settings.motion = "shot"
+        for frame, camera in zip((10, 30), cameras, strict=True):
+            context.view_layer.objects.active = camera
+            settings.motion_start = frame
+            self.assertEqual(bpy.ops.blender_ai_studio.motion(), {"FINISHED"})
+        with self.assertRaisesRegex(RuntimeError, "уже есть переключение"):
+            bpy.ops.blender_ai_studio.motion()
+        self.assertEqual(len(scene.timeline_markers), 2)
+        for frame, camera in zip((15, 30), cameras, strict=True):
+            scene.frame_set(frame)
+            self.assertEqual(scene.camera, camera)
+
     def test_scene_templates_preserve_objects_and_seed(self):
         original = execute("create_object", object_type="cube", name="Keep")
         for template in SCENES:
