@@ -8,13 +8,14 @@ from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorPro
                        IntProperty, PointerProperty, StringProperty)
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from .commands import DESTRUCTIVE, LIGHTING, MATERIALS, OBJECTS, SCENES, parse
+from .commands import (DESTRUCTIVE, DISTRIBUTIONS, ENVIRONMENT_DEFAULTS, ENVIRONMENTS,
+                       LIGHTING, MATERIALS, OBJECTS, parse)
 from .executor import LOGGER, execute
 from .geometry import DEFAULTS
 from .inspector import inspect
 from .materials import PRESETS
 from .rigs import BOUND_TYPES
-from .templates import LABELS, SOLAR_NOTE
+from .templates import LABELS
 
 OBJECT_LABELS = dict(zip(OBJECTS, ("Куб", "Сфера", "Цилиндр", "Конус", "Плоскость",
                                  "Тор", "Стол", "Стул", "Шкаф", "Здание", "Дерево")))
@@ -24,6 +25,7 @@ LIGHT_LABELS = dict(zip(LIGHTING, ("Студийное", "Дневное", "Но
                                   "Кинематографическое", "Аварийное красное")))
 CONFIRM_LABELS = {"modify_object": "Изменить объект", "delete_object": "Удалить объект",
                   "assign_material": "Заменить материалы"}
+DISTRIBUTION_LABELS = dict(zip(DISTRIBUTIONS, ("Природное", "Равномерное", "Группами")))
 
 
 def _items(labels):
@@ -57,6 +59,15 @@ class StudioSettings(bpy.types.PropertyGroup):
     strength: FloatProperty(name="Яркость", default=3, min=0, max=100)
     template: EnumProperty(name="Шаблон", items=_items(LABELS))
     seed: IntProperty(name="Seed", default=0)
+    environment_size: FloatProperty(name="Ширина участка", min=8, max=120,
+                                    default=ENVIRONMENT_DEFAULTS["size"])
+    environment_relief: FloatProperty(name="Рельеф", min=0, max=2,
+                                      default=ENVIRONMENT_DEFAULTS["relief"])
+    environment_density: FloatProperty(name="Плотность объектов", min=0, max=2,
+                                       default=ENVIRONMENT_DEFAULTS["density"])
+    environment_distribution: EnumProperty(name="Распределение",
+                                           items=_items(DISTRIBUTION_LABELS),
+                                           default=ENVIRONMENT_DEFAULTS["distribution"])
     lighting: EnumProperty(name="Пресет", items=_items(LIGHT_LABELS))
     camera_selected: BoolProperty(name="По активному объекту", default=False)
 
@@ -81,7 +92,10 @@ def _settings_command(context, operation):
     if operation == "create_camera":
         params = {"target": context.active_object.name} if settings.camera_selected else {}
         return dict(action=operation, parameters=params)
-    return dict(action=operation, parameters={"template": settings.template, "seed": settings.seed})
+    params = {"template": settings.template, "seed": settings.seed}
+    if settings.template in ENVIRONMENTS:
+        params.update({key: getattr(settings, f"environment_{key}") for key in ENVIRONMENT_DEFAULTS})
+    return dict(action=operation, parameters=params)
 
 
 def _failure(operator, error):
@@ -254,6 +268,9 @@ class STUDIO_PT_scenes(StudioPanel, bpy.types.Panel):
         layout = self.layout
         layout.prop(settings, "template")
         layout.prop(settings, "seed")
+        if settings.template in ENVIRONMENTS:
+            for key in ENVIRONMENT_DEFAULTS:
+                layout.prop(settings, f"environment_{key}")
         if settings.template == "solar":
             layout.label(text="Условные размеры и орбиты", icon="INFO")
         _button(layout, "generate_scene", "Создать сцену", "OUTLINER_COLLECTION")

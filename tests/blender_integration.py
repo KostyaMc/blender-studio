@@ -126,6 +126,32 @@ class IntegrationTests(unittest.TestCase):
                              {"FINISHED"})
             self.assertEqual(json.loads(export.read_text(encoding="utf-8")), snapshot)
 
+    def test_environment_settings_and_material_slots(self):
+        settings = bpy.context.scene.blender_ai_studio
+        settings.template = "coast"
+        settings.environment_size = 40
+        settings.environment_density = 0
+        self.assertEqual(bpy.ops.blender_ai_studio.command(operation="generate_scene"), {"FINISHED"})
+        root = next(c for c in bpy.context.scene.collection.children if c.get("template") == "coast")
+        self.assertEqual({obj.name for obj in root.all_objects if obj.type == "MESH"},
+                         {"Рельеф Low Poly", "Море"})
+        snapshot = execute("inspect_scene")
+        entry = next(c for c in snapshot["collections"]["children"] if c["name"] == root.name)
+        self.assertEqual(entry["environment"]["size"], 40)
+        self.assertEqual(entry["environment"]["density"], 0)
+        terrain = root.all_objects["Рельеф Low Poly"]
+        self.assertAlmostEqual(terrain.dimensions.x, 40)
+        self.assertGreater(len(terrain.data.materials), 2)
+
+        for mode in ("uniform", "clusters"):
+            forest = execute("generate_scene", parameters={"template": "forest", "seed": 42,
+                                                           "distribution": mode})
+            trees = next(c for c in forest.children if c.name.startswith("Растительность"))
+            self.assertGreater(len(trees.objects), 5)
+            for tree in trees.objects:
+                self.assertEqual(len(tree.data.materials), 2)
+                self.assertEqual({p.material_index for p in tree.data.polygons}, {0, 1})
+
     def test_modification_and_deletion_require_confirmation(self):
         obj = execute("create_object", object_type="cube")
         change = {"action": "modify_object", "name": obj.name,

@@ -1,0 +1,11 @@
+{
+  "action": "generate_scene",
+  "parameters": {
+    "template": "coast",
+    "seed": 42,
+    "size": 36,
+    "relief": 1.2,
+    "density": 1,
+    "distribution": "clusters"
+  }
+}

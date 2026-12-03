@@ -58,3 +58,13 @@ class CommandTests(unittest.TestCase):
                         b" " * 65537, b"\x80", b"[" * 2000]:
             with self.subTest(prefix=payload[:20]), self.assertRaises(ValueError):
                 parse(payload)
+
+    def test_environment_parameters(self):
+        command = {"action": "generate_scene", "parameters": {
+            "template": "coast", "size": 64, "relief": 0, "density": .75, "distribution": "clusters",
+        }}
+        self.assertEqual(validate(command), command)
+        for invalid in [{"size": True}, {"relief": -1}, {"density": 2.1},
+                        {"distribution": "random"}, {"template": "lab"}]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate({**command, "parameters": command["parameters"] | invalid})

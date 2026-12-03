@@ -10,6 +10,8 @@ def _collection(collection):
     for key in ("template", "seed", "scale_note"):
         if key in collection:
             result[key] = collection[key]
+    if "environment" in collection:
+        result["environment"] = collection["environment"].to_dict()
     return result
 
 

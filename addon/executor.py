@@ -40,7 +40,7 @@ def _execute(context, command):
         mat = make_material(**params)
         return make_object(collection, kind, command.get("name"), materials=(mat,), **geometry)
     if action == "generate_scene":
-        return generate(context, params.get("template", "room"), params.get("seed", 0))
+        return generate(context, **params)
     if action in {"create_light", "create_camera"}:
         objects = scene.objects
         if "target" in params:

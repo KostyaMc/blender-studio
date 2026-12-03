@@ -10,7 +10,7 @@
 | assign_material | name | Параметры материала |
 | create_light | — | preset. По умолчанию studio |
 | create_camera | — | target. По умолчанию кадрирует сцену |
-| generate_scene | — | template, seed. По умолчанию room и 0 |
+| generate_scene | — | template, seed. По умолчанию room и 0. Для окружения доступны size, relief, density и distribution |
 | inspect_scene | — | Без параметров. Показывает сводку в Blender |
 
 Типы объектов: **cube**, **sphere**, **cylinder**, **cone**, **plane**, **torus**, **table**, **chair**, **cabinet**, **building**, **tree**.
@@ -19,6 +19,10 @@
 
 Материалы: **metal**, **wood**, **glass**, **plastic**, **stone**, **concrete**, **emission**. Параметры материала включают **material** (по умолчанию plastic), **color** (четыре компоненты RGBA в линейном пространстве от 0 до 1), **roughness**, **metallic** (оба от 0 до 1), **ior** (от 1 до 3) и **strength** (от 0 до 100 для свечения).
 
-Пресеты света: **studio**, **day**, **night**, **cinematic**, **emergency**. Шаблоны: **room**, **lab**, **forest**, **solar**. Seed допускает знаковые 32-битные целые числа.
+Пресеты света: **studio**, **day**, **night**, **cinematic**, **emergency**. Шаблоны: **room**, **lab**, **forest**, **solar**, **mountains**, **coast**. Seed допускает знаковые 32-битные целые числа.
+
+Для **forest**, **mountains** и **coast** можно указать ширину квадратного участка **size** от 8 до 120 единиц Blender (28 по умолчанию), множитель рельефа **relief** от 0 до 2 (1 по умолчанию) и множитель числа деревьев и камней **density** от 0 до 2 (1 по умолчанию). При нулевом рельефе берег сохраняет склон, отделяющий сушу от воды. Фактическое число объектов зависит от свободного места и высоты поверхности.
+
+**distribution** принимает **natural** (случайная расстановка с минимальными промежутками, по умолчанию), **uniform** (сетка с разбросом) или **clusters** (группы вокруг случайных центров). Экспорт инспектора записывает эти настройки в **environment** у процедурной коллекции.
 
 После импорта modify_object, delete_object и assign_material Blender открывает диалог подтверждения. Для получения полного снимка сцены используйте кнопку **Экспортировать описание сцены** в инспекторе.

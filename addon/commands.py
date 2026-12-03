@@ -6,7 +6,10 @@ OBJECTS = ("cube", "sphere", "cylinder", "cone", "plane", "torus",
            "table", "chair", "cabinet", "building", "tree")
 MATERIALS = ("metal", "wood", "glass", "plastic", "stone", "concrete", "emission")
 LIGHTING = ("studio", "day", "night", "cinematic", "emergency")
-SCENES = ("room", "lab", "forest", "solar")
+ENVIRONMENTS = ("forest", "mountains", "coast")
+SCENES = ("room", "lab", "forest", "solar", "mountains", "coast")
+DISTRIBUTIONS = ("natural", "uniform", "clusters")
+ENVIRONMENT_DEFAULTS = {"size": 28, "relief": 1, "density": 1, "distribution": "natural"}
 DESTRUCTIVE = frozenset({"delete_object", "modify_object", "assign_material"})
 
 
@@ -44,8 +47,12 @@ PARAMETERS = {
     "assign_material": SURFACE,
     "create_light": {"preset": lambda v: v in LIGHTING},
     "create_camera": {"target": name},
-    "generate_scene": {"template": lambda v: v in SCENES,
-                       "seed": lambda v: type(v) is int and -2147483648 <= v <= 2147483647},
+    "generate_scene": {
+        "template": lambda v: v in SCENES,
+        "seed": lambda v: type(v) is int and -2147483648 <= v <= 2147483647,
+        "size": number(8, 120), "relief": number(0, 2), "density": number(0, 2),
+        "distribution": lambda v: v in DISTRIBUTIONS,
+    },
     "inspect_scene": {},
 }
 REQUIRED = {
@@ -80,6 +87,9 @@ def validate(command):
             raise ValueError(f"Недопустимый параметр: {key}")
     if action == "modify_object" and not params:
         raise ValueError("Укажите хотя бы один изменяемый параметр")
+    if (action == "generate_scene" and params.get("template", "room") not in ENVIRONMENTS
+            and params.keys() & ENVIRONMENT_DEFAULTS.keys()):
+        raise ValueError("Параметры рельефа и распределения доступны для шаблонов окружения")
     return command
 
 

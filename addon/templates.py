@@ -4,6 +4,8 @@ from random import Random
 
 import bpy
 
+from .commands import ENVIRONMENTS
+from .environment import generate_environment
 from .geometry import make_object
 from .materials import make_material
 from .rigs import bounds, make_camera, make_lighting
@@ -15,7 +17,7 @@ SOLAR_NOTE = (
     "условно с шагом 2.6. Наклон, эксцентриситет, спутники и движение опущены."
 )
 LABELS = {"room": "Комната", "lab": "Лаборатория", "forest": "Лес Low Poly",
-          "solar": "Солнечная система"}
+          "solar": "Солнечная система", "mountains": "Горное плато", "coast": "Побережье"}
 
 
 def _object(collection, kind, name, size, location, mat, detail=24, rotation=(0, 0, 0)):
@@ -51,26 +53,6 @@ def _interior(root, rng, laboratory):
                     (x, .73, .89 + height * .24), liquid)
             _object(furniture, "cylinder", "Крышка", (.13, .13, .045),
                     (x, .73, .88 + height), main)
-
-
-def _forest(root, rng):
-    terrain = new_collection(root, "Рельеф")
-    trees = new_collection(root, "Деревья")
-    grass = make_material("plastic", (.16, .32, .13, 1), roughness=.86)
-    bark = make_material("wood")
-    leaves = [make_material("plastic", c, roughness=.85) for c in
-              [(.08, .32, .16, 1), (.19, .40, .12, 1), (.31, .45, .13, 1)]]
-    rock = make_material("stone")
-    _object(terrain, "cube", "Земля", (16, 16, .35), (0, 0, -.175), grass)
-    for x in range(-6, 7, 3):
-        for y in range(-6, 7, 3):
-            height = rng.uniform(1.7, 3.7)
-            _object(trees, "tree", "Ель", (height * .52, height * .52, height),
-                    (x + rng.uniform(-.7, .7), y + rng.uniform(-.7, .7), height / 2),
-                    (bark, rng.choice(leaves)), 7, (0, 0, rng.random() * tau))
-    for _ in range(8):
-        x, y = (rng.uniform(-7, 7) for _ in range(2))
-        _object(terrain, "sphere", "Камень", (.8, .6, .46), (x, y, .13), rock, 6)
 
 
 def _solar(root, rng):
@@ -111,20 +93,21 @@ def _orbit_ring(name, radius, material):
     return bpy.data.objects.new(data.name, data)
 
 
-def generate(context, template, seed):
+def generate(context, template="room", seed=0, **environment_options):
     root = new_collection(context.scene.collection, f"AI Studio · {LABELS[template]} [{seed}]")
     root["template"] = template
     root["seed"] = seed
     rng = Random(seed)
     if template in {"room", "lab"}:
         _interior(root, rng, template == "lab")
-    elif template == "forest":
-        _forest(root, rng)
+    elif template in ENVIRONMENTS:
+        generate_environment(root, template, rng, **environment_options)
     else:
         _solar(root, rng)
     context.view_layer.update()
     box = bounds(root.all_objects, context.evaluated_depsgraph_get())
-    make_lighting(root, {"room": "studio", "lab": "studio", "forest": "day", "solar": "night"}[template], box)
+    preset = "day" if template in ENVIRONMENTS else "night" if template == "solar" else "studio"
+    make_lighting(root, preset, box)
     cameras = new_collection(root, "Камеры")
     make_camera(context.scene, cameras, box, direction=(.35, -.65, 1.3) if template == "solar" else (1, -1.45, .95))
     return root
