@@ -1,11 +1,11 @@
-"""Review local model proposals before applying them in one Blender Undo step."""
+"""Review model proposals before applying them in one Blender Undo step."""
 from dataclasses import dataclass
 import json
 from textwrap import wrap
 
 import bpy
 from bpy.app.handlers import persistent
-from bpy.props import IntProperty, PointerProperty, StringProperty
+from bpy.props import CollectionProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
 
 from .executor import execute
 from .inspector import inspect
@@ -79,7 +79,11 @@ def _reset(*_args):
 
 
 class AssistantSettings(bpy.types.PropertyGroup):
-    model: StringProperty(name="Модель Ollama", maxlen=128)
+    provider: EnumProperty(name="Провайдер", items=[
+        ("ollama", "Ollama", "Локальный сервер"), ("openai", "OpenAI", "Облачный API"),
+    ])
+    model: StringProperty(name="Модель", maxlen=128)
+    cloud_model: StringProperty(name="Модель OpenAI", maxlen=128)
     port: IntProperty(name="Локальный порт", min=1, max=65535, default=11434)
     prompt: StringProperty(name="Запрос", maxlen=1200)
 
@@ -95,13 +99,15 @@ class STUDIO_OT_plan(bpy.types.Operator):
 
     def execute(self, context):
         settings = context.window_manager.blender_ai_assistant
-        if not settings.model.strip() or not settings.prompt.strip():
+        cloud = settings.provider == "openai"
+        model = settings.cloud_model if cloud else settings.model
+        if not model.strip() or not settings.prompt.strip():
             return _failure(self, "Укажите модель и опишите, что нужно создать")
         if not bpy.app.online_access:
-            return _failure(self, "Разрешите сетевой доступ в настройках Blender для подключения к Ollama")
+            return _failure(self, "Разрешите сетевой доступ в настройках Blender")
         try:
-            request = {"model": settings.model, "port": settings.port, "prompt": settings.prompt,
-                       "scene": _scene_summary(context)}
+            request = {"provider": settings.provider, "model": model, "port": settings.port,
+                       "prompt": settings.prompt, "scene": {} if cloud else _scene_summary(context)}
             _state.job = PlanJob(request)
         except (OSError, ValueError) as error:
             return _failure(self, error)
@@ -123,10 +129,21 @@ class STUDIO_OT_discard_plan(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class PlanLine(bpy.types.PropertyGroup):
+    text: StringProperty()
+
+
+class STUDIO_UL_plan(bpy.types.UIList):
+    def draw_item(self, _context, layout, _data, item, _icon, _active_data, _active_propname):
+        layout.label(text=item.text, translate=False)
+
+
 class STUDIO_OT_review_plan(bpy.types.Operator):
     bl_idname = "blender_ai_studio.review_plan"
     bl_label = "Проверить и применить"
     bl_options = {"UNDO", "INTERNAL"}
+    lines: CollectionProperty(type=PlanLine, options={"SKIP_SAVE"})
+    active_line: IntProperty(options={"SKIP_SAVE"})
 
     @classmethod
     def poll(cls, context):
@@ -135,20 +152,23 @@ class STUDIO_OT_review_plan(bpy.types.Operator):
 
     def invoke(self, context, _event):
         self._reviewed_plan = _state.plan
+        self.lines.clear()
+        self.active_line = 0
+        for index, command in enumerate(self._reviewed_plan, 1):
+            self.lines.add().text = f'{index}. {command["action"]}'
+            details = json.dumps({key: value for key, value in command.items() if key != "action"},
+                                 ensure_ascii=False, indent=2)
+            for line in details.splitlines():
+                for fragment in wrap(line, width=76, subsequent_indent="    "):
+                    self.lines.add().text = fragment
         return context.window_manager.invoke_props_dialog(
             self, width=650, title="Проверка плана AI Studio", confirm_text="Применить план",
             cancel_default=True, translate=False,
         )
 
     def draw(self, _context):
-        for index, command in enumerate(self._reviewed_plan, 1):
-            box = self.layout.box()
-            box.label(text=f'{index}. {command["action"]}')
-            fields = {key: value for key, value in command.items() if key != "action"}
-            if fields:
-                details = json.dumps(fields, ensure_ascii=False)
-                for line in wrap(details, width=74, subsequent_indent="    "):
-                    box.label(text=line)
+        self.layout.template_list("STUDIO_UL_plan", "", self, "lines", self, "active_line",
+                                  rows=min(len(self.lines), 14))
 
     def execute(self, context):
         if getattr(self, "_reviewed_plan", None) is not _state.plan or not self.poll(context):
@@ -163,18 +183,23 @@ class STUDIO_OT_review_plan(bpy.types.Operator):
 
 
 class STUDIO_PT_assistant(StudioPanel, bpy.types.Panel):
-    bl_label = "Локальный помощник"
+    bl_label = "ИИ-помощник"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
         layout = self.layout
         settings = context.window_manager.blender_ai_assistant
         if _state.job is not None:
-            layout.label(text="Ожидание ответа Ollama…", icon="TIME")
+            layout.label(text="Ожидание ответа модели…", icon="TIME")
             layout.operator(STUDIO_OT_discard_plan.bl_idname, text="Отменить запрос")
             return
-        layout.prop(settings, "model")
-        layout.prop(settings, "port")
+        layout.prop(settings, "provider")
+        if settings.provider == "openai":
+            layout.prop(settings, "cloud_model")
+            layout.label(text="Запрос отправляется в OpenAI", icon="URL")
+        else:
+            layout.prop(settings, "model")
+            layout.prop(settings, "port")
         layout.prop(settings, "prompt")
         layout.operator(STUDIO_OT_plan.bl_idname)
         if _state.scene_uid != context.scene.session_uid:
@@ -189,8 +214,8 @@ class STUDIO_PT_assistant(StudioPanel, bpy.types.Panel):
                 layout.label(text=line)
 
 
-CLASSES = (AssistantSettings, STUDIO_OT_plan, STUDIO_OT_discard_plan, STUDIO_OT_review_plan,
-           STUDIO_PT_assistant)
+CLASSES = (AssistantSettings, PlanLine, STUDIO_UL_plan, STUDIO_OT_plan, STUDIO_OT_discard_plan,
+           STUDIO_OT_review_plan, STUDIO_PT_assistant)
 
 
 def register():

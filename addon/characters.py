@@ -4,6 +4,21 @@ from math import cos, pi, sin
 import bpy
 from mathutils import Vector
 
+from .materials import make_material
+
+
+def motion_root(obj):
+    if obj.type == "MESH":
+        rig = obj.parent
+        if rig and rig.type == "ARMATURE" and rig.pose.bones.get("Hips"):
+            if any(mod.type == "ARMATURE" and mod.object == rig for mod in obj.modifiers):
+                return rig
+    elif obj.type == "ARMATURE":
+        mesh = obj.parent
+        if mesh and mesh.type == "MESH" and mesh.get("ai_studio_character"):
+            return mesh
+    return obj
+
 
 def create_character(context, robot):
     name = "Робот" if robot else "Лисёнок"
@@ -75,7 +90,6 @@ def create_character(context, robot):
     bpy.ops.object.select_all(action="DESELECT")
     rig.select_set(True)
     context.view_layer.objects.active = rig
-    rig.location = context.scene.cursor.location
     bpy.ops.object.mode_set(mode="EDIT")
     for label, start, end, parent in bones:
         edit = armature.edit_bones.new(label)
@@ -88,12 +102,15 @@ def create_character(context, robot):
     mesh.update()
     obj = bpy.data.objects.new(name, mesh)
     context.collection.objects.link(obj)
-    obj.parent = rig
+    obj["ai_studio_character"] = True
+    obj.location = context.scene.cursor.location
+    rig.parent = obj
+    rig.lock_location = rig.lock_rotation = rig.lock_scale = (True, True, True)
     palette = ((.06, .43, .52), (.025, .04, .07), (.95, .7, .12)) if robot else (
         (.85, .21, .045), (.055, .029, .024), (.96, .79, .58))
     for slot, rgb in enumerate(palette):
-        mat = bpy.data.materials.new(f"{name} · {slot + 1}")
-        mat.diffuse_color = (*rgb, 1)
+        mat = make_material(color=(*rgb, 1))
+        mat.name = f"{name} · {slot + 1}"
         mesh.materials.append(mat)
     for face, color in zip(mesh.polygons, colors):
         face.material_index = color

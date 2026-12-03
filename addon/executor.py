@@ -6,7 +6,7 @@ import bpy
 
 from .commands import DESTRUCTIVE, validate
 from .cleanup import purge_empty
-from .geometry import make_object
+from .geometry import make_composite, make_object
 from .inspector import inspect
 from .materials import make_material
 from .rigs import BOUND_TYPES, bounds, make_camera, make_lighting
@@ -38,8 +38,14 @@ def _execute(context, command):
                     if key in params}
         if "rotation" in geometry:
             geometry["rotation"] = tuple(map(radians, geometry["rotation"]))
-        mat = make_material(**params)
-        return make_object(collection, kind, command.get("name"), materials=(mat,), **geometry)
+        parts = params.pop("part_materials", None)
+        materials = ((make_material(**parts["trunk"]), make_material(**parts["foliage"]))
+                     if parts else (make_material(**params),))
+        return make_object(collection, kind, command.get("name"), materials=materials, **geometry)
+    if action == "create_composite":
+        if "rotation" in params:
+            params["rotation"] = tuple(map(radians, params["rotation"]))
+        return make_composite(collection, command["name"], **params)
     if action == "generate_scene":
         return generate(context, **params)
     if action in {"create_light", "create_camera"}:
@@ -64,6 +70,16 @@ def _execute(context, command):
     elif action == "assign_material":
         if obj.type != "MESH":
             raise ValueError("Материал можно назначить только меш-объекту")
+        slot = params.pop("slot", None)
+        if slot is not None:
+            if slot >= len(obj.material_slots):
+                raise ValueError("На объекте нет указанного слота материала")
+            with creation_scope():
+                mat = make_material(**params)
+                target_slot = obj.material_slots[slot]
+                target_slot.link = "OBJECT"
+                target_slot.material = mat
+            return obj
         mat = make_material(**params)
         if obj.data.users > 1 or obj.data.library:
             obj.data = obj.data.copy()
@@ -97,7 +113,8 @@ def execute(context, command, *, confirmed=False):
     if action in DESTRUCTIVE and not confirmed:
         raise ValueError("Операция требует подтверждения")
     try:
-        if action in {"create_object", "generate_scene", "create_light", "create_camera"}:
+        if action in {"create_object", "create_composite", "generate_scene", "create_light",
+                      "create_camera"}:
             with creation_scope():
                 result = _execute(context, command)
         else:

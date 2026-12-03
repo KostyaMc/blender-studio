@@ -25,15 +25,22 @@ MATERIAL_LABELS = dict(zip(MATERIALS, ("Металл", "Дерево", "Стек
 LIGHT_LABELS = dict(zip(LIGHTING, ("Студийное", "Дневное", "Ночное",
                                   "Кинематографическое", "Аварийное красное")))
 CONFIRM_LABELS = {"modify_object": "Изменить объект", "delete_object": "Удалить объект",
-                  "assign_material": "Заменить материалы"}
+                  "assign_material": "Назначить материал"}
 DISTRIBUTION_LABELS = dict(zip(DISTRIBUTIONS, ("Природное", "Равномерное", "Группами")))
 MOTION_LABELS = {
     "move": "Перемещение объекта",
     "wave": "Приветствие персонажа",
     "orbit": "Облёт камеры",
     "dolly": "Наезд камеры",
-    "shot": "Переключение камеры",
 }
+
+MODULES = {
+    "objects": "Генератор объектов", "materials": "Материалы", "scenes": "Генератор сцен",
+    "rigs": "Свет и камера", "characters": "Персонажи и риггинг", "motion": "Анимация и монтаж",
+    "external_assets": "Внешние 3D-ресурсы", "render_review": "Проверка рендера",
+    "inspector": "Инспектор сцены", "commands": "JSON-команды", "assistant": "ИИ-помощник",
+}
+NEUTRAL_SOLID = (.8, .8, .8)
 
 
 def _items(labels):
@@ -65,6 +72,12 @@ class StudioSettings(bpy.types.PropertyGroup):
     detail: IntProperty(name="Детализация", default=24, min=6, max=64)
     material: EnumProperty(name="Пресет", items=_items(MATERIAL_LABELS), default="plastic",
                            update=_material_changed)
+    split_tree: BoolProperty(name="Материалы по частям")
+    trunk: EnumProperty(name="Ствол", items=_items(MATERIAL_LABELS), default="wood")
+    foliage: EnumProperty(name="Хвоя", items=_items(MATERIAL_LABELS), default="plastic")
+    assignment_scope: EnumProperty(name="Область назначения", items=_items({
+        "all": "Весь объект", "slot": "Активный слот",
+    }))
     color: FloatVectorProperty(name="Цвет", size=4, subtype="COLOR", min=0, max=1,
                                default=PRESETS["plastic"][0])
     roughness: FloatProperty(name="Шероховатость", default=.29, min=0, max=1)
@@ -85,6 +98,10 @@ class StudioSettings(bpy.types.PropertyGroup):
     lighting: EnumProperty(name="Пресет", items=_items(LIGHT_LABELS))
     camera_selected: BoolProperty(name="По активному объекту", default=False)
 
+    def motion_kind(self):
+        # Older files may store enum value 4 for the removed camera cut.
+        return "move" if self.get("motion") == 4 else self.motion
+
 
 def _settings_command(context, operation):
     settings = context.scene.blender_ai_studio
@@ -92,15 +109,24 @@ def _settings_command(context, operation):
                    roughness=settings.roughness, metallic=settings.metallic,
                    ior=settings.ior, strength=settings.strength)
     if operation == "create_object":
-        dimensions = list(settings.dimensions)
-        command = dict(action=operation, object_type=settings.kind, parameters=dict(
-            **surface, dimensions=dimensions, location=list(settings.location),
-            rotation=list(settings.rotation), detail=settings.detail))
+        params = dict(dimensions=list(settings.dimensions), location=list(settings.location),
+                      rotation=list(settings.rotation), detail=settings.detail)
+        if settings.kind == "tree" and settings.split_tree:
+            params["part_materials"] = {
+                "trunk": {"material": settings.trunk},
+                "foliage": {"material": settings.foliage},
+            }
+        else:
+            params.update(surface)
+        command = dict(action=operation, object_type=settings.kind, parameters=params)
         if settings.object_name:
             command["name"] = settings.object_name
         return command
     if operation == "assign_material":
-        return dict(action=operation, name=context.active_object.name, parameters=surface)
+        obj = context.active_object
+        if settings.assignment_scope == "slot":
+            surface["slot"] = obj.active_material_index
+        return dict(action=operation, name=obj.name, parameters=surface)
     if operation == "create_light":
         return dict(action=operation, parameters={"preset": settings.lighting})
     if operation == "create_camera":
@@ -148,8 +174,12 @@ class STUDIO_OT_command(bpy.types.Operator):
                 self.payload = json.dumps(command, ensure_ascii=False)
                 self._pending_target = (context.scene.session_uid, target.session_uid)
                 action = CONFIRM_LABELS[command["action"]]
+                message = f"Объект «{target.name}»"
+                if command["action"] == "assign_material":
+                    slot = command.get("parameters", {}).get("slot")
+                    message += " · все поверхности" if slot is None else f" · слот {slot + 1}"
                 return context.window_manager.invoke_confirm(
-                    self, _event, title=action, message=f"Объект «{target.name}»",
+                    self, _event, title=action, message=message,
                     confirm_text=action, icon="QUESTION", translate=False,
                 )
         except (ValueError, AttributeError) as error:
@@ -231,7 +261,80 @@ class StudioPanel:
 
     @classmethod
     def poll(cls, context):
-        return context.mode == "OBJECT"
+        prefs = _preferences(context)
+        return context.mode == "OBJECT" and (
+            prefs is None or (prefs.configured and getattr(prefs, cls.__name__[len("STUDIO_PT_"):]))
+        )
+
+
+def _preferences(context):
+    addon = context.preferences.addons.get(__package__)
+    return addon.preferences if addon else None
+
+
+def _draw_modules(layout, prefs):
+    for module in MODULES:
+        layout.prop(prefs, module)
+
+
+class StudioPreferences(bpy.types.AddonPreferences):
+    bl_idname = __package__
+
+    __annotations__ = {module: BoolProperty(name=title, default=True)
+                       for module, title in MODULES.items()}
+    configured: BoolProperty(default=False, options={"HIDDEN"})
+
+    def draw(self, _context):
+        _draw_modules(self.layout, self)
+        if not self.configured:
+            self.layout.operator(STUDIO_OT_setup.bl_idname)
+
+
+class STUDIO_OT_setup(bpy.types.Operator):
+    bl_idname = "blender_ai_studio.finish_setup"
+    bl_label = "Применить выбор модулей"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return _preferences(context) is not None
+
+    def execute(self, context):
+        prefs = _preferences(context)
+        prefs.configured = True
+        context.preferences.is_dirty = True
+        for window in context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+        return {"FINISHED"}
+
+
+class STUDIO_PT_setup(StudioPanel, bpy.types.Panel):
+    bl_label = "Настройка AI Studio"
+
+    @classmethod
+    def poll(cls, context):
+        prefs = _preferences(context)
+        return context.mode == "OBJECT" and prefs is not None and not prefs.configured
+
+    def draw(self, context):
+        _draw_modules(self.layout, _preferences(context))
+        self.layout.operator(STUDIO_OT_setup.bl_idname)
+
+
+def _neutral_solid():
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            for space in area.spaces:
+                if space.type == "VIEW_3D" and space.shading.type == "SOLID":
+                    shading = space.shading
+                    if shading.color_type != "SINGLE":
+                        shading.color_type = "SINGLE"
+                    if any(abs(actual - desired) > 1e-5
+                           for actual, desired in zip(shading.single_color, NEUTRAL_SOLID)):
+                        shading.single_color = NEUTRAL_SOLID
+    return .5
 
 
 class STUDIO_OT_import_model(bpy.types.Operator, ImportHelper):
@@ -288,21 +391,18 @@ class STUDIO_OT_motion(bpy.types.Operator):
     def execute(self, context):
         scene = context.scene
         settings = scene.blender_ai_studio
-        kind = settings.motion
+        kind = settings.motion_kind()
         start, end = settings.motion_start, settings.motion_end
         try:
-            if kind == "shot":
-                animation.add_shot(context, start)
+            if end <= start:
+                raise ValueError("Конечный кадр должен быть после начального")
+            if kind == "move":
+                animation.move_object(context, start, end, settings.motion_offset)
+            elif kind == "wave":
+                animation.wave_character(context, start, end)
             else:
-                if end <= start:
-                    raise ValueError("Конечный кадр должен быть после начального")
-                if kind == "move":
-                    animation.move_object(context, start, end, settings.motion_offset)
-                elif kind == "wave":
-                    animation.wave_character(context, start, end)
-                else:
-                    animation.camera_move(context, start, end, orbit=kind == "orbit",
-                                          selected=settings.motion_selected)
+                animation.camera_move(context, start, end, orbit=kind == "orbit",
+                                      selected=settings.motion_selected)
         except (RuntimeError, ValueError) as error:
             return _failure(self, error)
         scene.frame_set(scene.frame_current, subframe=scene.frame_subframe)
@@ -317,12 +417,9 @@ class STUDIO_PT_motion(StudioPanel, bpy.types.Panel):
         layout = self.layout
         settings = context.scene.blender_ai_studio
         layout.prop(settings, "motion")
-        kind = settings.motion
-        if kind == "shot":
-            layout.prop(settings, "motion_start", text="Кадр переключения")
-        else:
-            layout.prop(settings, "motion_start")
-            layout.prop(settings, "motion_end")
+        kind = settings.motion_kind()
+        layout.prop(settings, "motion_start")
+        layout.prop(settings, "motion_end")
         if kind == "move":
             layout.prop(settings, "motion_offset")
         elif kind in {"orbit", "dolly"}:
@@ -373,7 +470,13 @@ class STUDIO_PT_objects(StudioPanel, bpy.types.Panel):
             layout.prop(settings, key)
         if settings.kind in {"sphere", "cylinder", "cone", "torus", "tree"}:
             layout.prop(settings, "detail")
-        layout.prop(settings, "material", text="Материал")
+        if settings.kind == "tree":
+            layout.prop(settings, "split_tree")
+        if settings.kind == "tree" and settings.split_tree:
+            layout.prop(settings, "trunk")
+            layout.prop(settings, "foliage")
+        else:
+            layout.prop(settings, "material", text="Материал")
         _button(layout, "create_object", "Создать объект", "ADD")
 
 
@@ -390,8 +493,14 @@ class STUDIO_PT_materials(StudioPanel, bpy.types.Panel):
             layout.prop(settings, "ior")
         if settings.material == "emission":
             layout.prop(settings, "strength")
+        layout.prop(settings, "assignment_scope")
+        obj = context.active_object
+        is_mesh = obj is not None and obj.type == "MESH"
+        if is_mesh and settings.assignment_scope == "slot":
+            layout.template_list("MATERIAL_UL_matslots", "ai_studio", obj, "material_slots", obj,
+                                 "active_material_index", rows=2)
         row = layout.row()
-        row.enabled = bool(context.active_object and context.active_object.type == "MESH")
+        row.enabled = is_mesh and (settings.assignment_scope == "all" or bool(obj.material_slots))
         _button(row, "assign_material", "Назначить активному объекту", "MATERIAL")
 
 
@@ -552,7 +661,8 @@ class STUDIO_PT_commands(StudioPanel, bpy.types.Panel):
         self.layout.operator(STUDIO_OT_import.bl_idname, icon="IMPORT")
 
 
-CLASSES = (StudioSettings, STUDIO_OT_character, STUDIO_PT_characters,
+CLASSES = (StudioPreferences, STUDIO_OT_setup, STUDIO_PT_setup,
+           StudioSettings, STUDIO_OT_character, STUDIO_PT_characters,
            STUDIO_OT_import_model, STUDIO_PT_external_assets,
            STUDIO_OT_motion, STUDIO_PT_motion,
            STUDIO_OT_command, STUDIO_OT_import, STUDIO_OT_export,
@@ -568,9 +678,13 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Scene.blender_ai_studio = PointerProperty(type=StudioSettings)
     LOGGER.addHandler(LOG_HANDLER)
+    if not bpy.app.background:
+        bpy.app.timers.register(_neutral_solid, persistent=True)
 
 
 def unregister():
+    if bpy.app.timers.is_registered(_neutral_solid):
+        bpy.app.timers.unregister(_neutral_solid)
     LOGGER.removeHandler(LOG_HANDLER)
     del bpy.types.Scene.blender_ai_studio
     for cls in reversed(CLASSES):

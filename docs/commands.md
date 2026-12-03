@@ -4,10 +4,11 @@
 
 | Действие | Поля верхнего уровня помимо action | Разрешённые параметры |
 | --- | --- | --- |
-| create_object | object_type, необязательное name | dimensions, location, rotation, detail и параметры материала |
+| create_object | object_type, необязательное name | dimensions, location, rotation, detail и параметры материала. Для tree доступен part_materials |
+| create_composite | name | Обязательный parts, необязательные location и rotation |
 | modify_object | name | new_name, dimensions, location, rotation. Требуется хотя бы один параметр |
 | delete_object | name | — |
-| assign_material | name | Параметры материала |
+| assign_material | name | Параметры материала и необязательный slot |
 | create_light | — | preset. По умолчанию studio |
 | create_camera | — | target. По умолчанию кадрирует сцену |
 | generate_scene | — | template, seed. По умолчанию room и 0. Для окружения доступны size, relief, density и distribution |
@@ -18,6 +19,12 @@
 **dimensions** и **location** принимают тройки чисел в единицах Blender. При создании dimensions задаёт локальные габариты меша до поворота. Для plane используется X и Y. Поле **rotation** задаёт углы XYZ в градусах. Поле **detail** принимает целое число от 6 до 64. Имена ограничены 63 байтами UTF-8.
 
 Материалы: **metal**, **wood**, **glass**, **plastic**, **stone**, **concrete**, **emission**. Параметры материала включают **material** (по умолчанию plastic), **color** (четыре компоненты RGBA в линейном пространстве от 0 до 1), **roughness**, **metallic** (оба от 0 до 1), **ior** (от 1 до 3) и **strength** (от 0 до 100 для свечения).
+
+Для дерева можно передать `"part_materials": {"trunk": {"material": "wood"}, "foliage": {"color": [0.1, 0.3, 0.05, 1]}}`. Укажите обе части. Каждая принимает параметры материала. Общие параметры материала в этой команде опускаются.
+
+Для **assign_material** поле **slot** задаёт индекс существующего слота, начиная с нуля. Команда сохраняет остальные слоты и назначение полигонов. Без **slot** новый материал назначается всему мешу.
+
+**create_composite** создаёт один меш из 1–24 частей. Для каждой части укажите **shape** (cube, sphere, cylinder, cone, plane или torus) и **dimensions**. Дополнительно можно передать **location** и **rotation** относительно составного объекта, а также **surface** с параметрами материала.
 
 Пресеты света: **studio**, **day**, **night**, **cinematic**, **emergency**. Шаблоны: **room**, **lab**, **forest**, **solar**, **mountains**, **coast**. Seed допускает знаковые 32-битные целые числа.
 

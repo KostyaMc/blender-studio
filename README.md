@@ -1,4 +1,4 @@
-# Blender AI Studio 0.8.0
+# Blender AI Studio 1.0.0
 
 **English** · [Русский](README.ru.md)
 
@@ -6,32 +6,25 @@ A Blender extension for local procedural generation, scene inspection, and runni
 
 ## Development status
 
-Version 0.8.0 combines the render analysis and scene corrections planned for 0.7 with the inspection optimizations and expanded tests planned for 0.8. The sidebar can check a small render of the current frame, frame a scene that lacks an active camera, and correct markedly dark or bright frames after confirmation. The inspector and Ollama summary avoid building the full JSON export on each call. See [Render review](#render-review) for a manual check.
+Version 1.0.0 implements the seven tasks in the [roadmap](ROADMAP.md). The assistant supports local Ollama and optional OpenAI and can assemble new objects and scenes from primitives. Trees can use one material or separate trunk and foliage materials. Existing meshes support slot-specific material replacement.
 
-The **Анимация и монтаж** (Animation and Editing) panel provides object moves, character waves, orbit and dolly cameras, and camera cuts. See [Animation and editing](#animation-and-editing) for the workflow.
+Solid view uses a neutral color. New characters move with their rigs when you move the mesh. The animation panel offers object moves, character waves, orbit and dolly cameras. First-run setup lets you choose which panels appear.
 
-In Object Mode, open the 3D Viewport sidebar (N) → AI Studio → Персонажи и риггинг. Create a fox or robot at the 3D cursor, then switch the selected armature to Pose Mode and rotate a limb. The local Ollama assistant can generate a plan, validate its commands, and apply the reviewed plan in a single Undo step. The extension also removes empty generated collections after object deletion and when opening a file.
-
-The assistant currently uses the same built-in generators and presets available without an AI prompt. The open task is to support creating objects and scenes from a text prompt when no preset covers the request. See the [roadmap](ROADMAP.md).
-
-Another open task is to display characters and all other objects in a neutral color in Solid mode and show their colors and materials only in Material Preview, Rendered mode, and the final render.
-
-Two animation tasks remain open. Fix character movement so the rig follows the mesh, and remove the marker-based **Переключение камеры** (Camera Cut) action from the Animation and Editing panel.
-
-The open tasks above, per-part material editing, and cloud adapters are planned for 1.0, the first stable release. See the [roadmap](ROADMAP.md).
+The local release package is built in `dist`. Installation in a clean Blender profile, module preferences across restarts, integration tests, and offline provider tests pass. A live Ollama plan from `qwen3:4b` was applied in Blender and created a lighthouse from three parts, studio lighting, and a camera. Broader model testing, a live OpenAI API check, and GitHub publication remain open.
 
 ## Installation
 
 Requires Blender 5.1 or later. Tested with Blender 5.1.0 on Windows. No additional packages are required.
 
 1. In Blender, open **Edit → Preferences → Get Extensions**.
-2. In the top-right menu, choose **Install from Disk** and select **blender_ai_studio-0.8.0.zip** from the [GitHub release](https://github.com/KostyaMc/blender-studio/releases/tag/v0.8.0), or build it into `dist` using the [build instructions](#development). If needed, enable Blender AI Studio under **Add-ons**.
+2. In the top-right menu, choose **Install from Disk** and select **dist/blender_ai_studio-1.0.0.zip**. Use the [build instructions](#development) to generate the archive from a source checkout. If needed, enable Blender AI Studio under **Add-ons**.
 3. In the **3D Viewport**, switch to **Object Mode**, press **N**, and select the **AI Studio** tab.
+4. In **Настройка AI Studio** (AI Studio Setup), select the modules you want and apply the selection. Change them later under **Preferences → Add-ons → Blender AI Studio**. If Blender's preference autosave is off, use **Save Preferences** to keep your choices across sessions.
 
 ## Features
 
 - **Object generator** creates cubes, spheres, cylinders, cones, planes, tori, tables, chairs, cabinets, buildings, and trees. Set the name, dimensions, position, and rotation. Curved shapes also have a detail setting.
-- **Materials** include metal, wood, glass, plastic, stone, concrete, and emission. Apply settings to new objects or, after confirmation, to the entire surface of the active mesh. You can edit material nodes in the Shader Editor.
+- **Materials** include metal, wood, glass, plastic, stone, concrete, and emission. Trees can use separate trunk and foliage materials. The Materials panel replaces all materials or the selected slot on the active mesh after confirmation. View colors in Material Preview, Rendered mode, or the final render.
 - **Scene generator** adds a room, laboratory, forest, mountain plateau, coast, or Solar System model. Using the same seed and settings reproduces geometry, materials, and placement. Blender may add suffixes to names. Existing objects are preserved and the new camera becomes active.
 - **Environment templates** let you set terrain width, relief, and object density. Trees and rocks can follow a natural distribution, a jittered grid, or clusters. At zero density, the terrain, coastal water where applicable, lighting, and camera remain.
 - **Lighting and cameras** offer five lighting presets. The camera can frame the entire scene or the active geometry object. Press **NumPad 0** to look through the active camera.
@@ -60,12 +53,11 @@ Run external generators separately and import their exported files in this panel
 
 Open **N → AI Studio → Анимация и монтаж** in Object Mode.
 
-- **Move an object**. Select the object, choose **Перемещение объекта**, set the start and end frames, and enter an XYZ offset. For a parented object, the offset uses the parent's coordinate system.
+- **Move an object**. Select the object, choose **Перемещение объекта**, set the start and end frames, and enter an XYZ offset. For a parented object, the offset uses the parent's coordinate system. For a character, the preset moves the mesh and rig together. To move a new character directly in Object Mode, select its mesh. For characters created before 1.0, select the rig for direct movement.
 - **Animate a wave**. Select the fox or robot armature and choose **Приветствие персонажа**. The hand returns to the starting pose on the end frame.
 - **Move a camera**. Choose **Облёт камеры** for a full orbit or **Наезд камеры** for a dolly in. Enable **По активному объекту** to frame the active object and its descendants. Framing uses the bounds at the current frame. The new camera becomes active in scenes without camera markers.
-- **Cut to a camera**. Select a camera in the Outliner, choose **Переключение камеры**, and set the cut frame. Repeat with another camera for the next shot.
 
-Play the sequence in the Timeline or press **NumPad 0** to preview through the active camera. Edit the generated Actions in Blender's Dope Sheet or Graph Editor and move cuts in the Timeline. Set the scene's playback and render range as needed. Move and wave presets require an object with no existing Action, NLA tracks, or drivers. These tools are available through the sidebar.
+Play the sequence in the Timeline or press **NumPad 0** to preview through the active camera. Edit the generated Actions in Blender's Dope Sheet or Graph Editor. Existing camera markers continue to work in Blender's Timeline. Move and wave presets require the animated object to have no existing Action, NLA tracks, or drivers.
 
 ## Examples
 
@@ -88,17 +80,19 @@ To create a metal tabletop, import [presets/create_tabletop.json](presets/create
 
 See the [JSON command reference in Russian](docs/commands.md) for all actions and parameters.
 
-## Local assistant and collection cleanup
+## AI assistant and collection cleanup
 
-Start Ollama with a locally installed model, then open **N → AI Studio → Локальный помощник**. Enter the model name from `ollama list`, the local server port (11434 by default) and a prompt. Blender must allow online access for the local connection. Generate a plan, review its commands, and confirm to apply it in one Undo step. The assistant can add objects, scene templates, lighting and cameras. See the [Russian guide](README.ru.md#локальный-помощник) for examples and local-only Ollama configuration.
+Open **N → AI Studio → ИИ-помощник**. For **Ollama**, run a local server with an installed model and enter its name from `ollama list` and port (11434 by default). For **OpenAI**, launch Blender with `OPENAI_API_KEY` in its environment, select OpenAI and enter a model that supports JSON mode. OpenAI receives the prompt. Ollama receives the prompt and a local scene summary. Blender must allow online access for either provider.
+
+Try “Create a lighthouse with a cylindrical tower, a ring-shaped balcony and a red lantern, then add studio lights and a camera.” Generate the plan, review the commands and confirm to apply it in one Undo step. Custom meshes are assembled from up to 24 editable primitive parts per object. A plan can contain up to eight commands. See the [Russian guide](README.ru.md#ии-помощник) for local-only Ollama configuration.
 
 Empty generated collections are pruned after object deletion and when opening files. Recognizable scene collections from 0.1 and 0.2 are also eligible. Collections with user branches or objects, linked collections, shared collections and instance targets are preserved.
 
 ## Limitations
 
-- Procedural tools and asset imports work without Ollama. Cloud providers and MCP are pending.
+- Procedural tools and asset imports work without an AI provider. MCP integration is pending.
 - The forest template changed in 0.2.0. A seed from 0.1.0 produces a different layout in 0.2.0. Existing Blender scenes retain their geometry.
-- Individual objects from the object generator receive one material. Trees in environment templates use separate material slots for trunks and needles.
+- Trees are the object generator's preset with configurable part materials. Custom meshes assembled from primitives can use one material per part.
 - The Solar System is a teaching model. One Blender unit represents one arbitrary unit. Body sizes and orbital radii are set independently. The model omits moons, inclinations, eccentricity, and orbital motion. The note about scale is included in the collection properties and JSON export.
 - The inspector counts source mesh geometry per object. Modifier-generated topology, instances, and curve geometry are excluded.
 - Presets add cameras and lights to the current scene. After repeated generation, older lights still affect rendering while their collections are enabled.

@@ -264,7 +264,7 @@ class IntegrationTests(unittest.TestCase):
                 scene.frame_set(50)
                 self.assertLess((hand.tail - rest).length, .001)
 
-    def test_camera_moves_and_cuts_through_sidebar_operator(self):
+    def test_camera_moves_through_sidebar_operator(self):
         context = bpy.context
         scene = context.scene
         settings = scene.blender_ai_studio
@@ -296,17 +296,44 @@ class IntegrationTests(unittest.TestCase):
                 self.assertGreater((positions[0] - obj.location).length,
                                    (positions[-1] - obj.location).length)
 
-        settings.motion = "shot"
+        # Existing Blender markers still bind cameras after removal of the sidebar action.
         for frame, camera in zip((10, 30), cameras, strict=True):
-            context.view_layer.objects.active = camera
-            settings.motion_start = frame
-            self.assertEqual(bpy.ops.blender_ai_studio.motion(), {"FINISHED"})
-        with self.assertRaisesRegex(RuntimeError, "уже есть переключение"):
-            bpy.ops.blender_ai_studio.motion()
+            scene.timeline_markers.new(camera.name, frame=frame).camera = camera
         self.assertEqual(len(scene.timeline_markers), 2)
         for frame, camera in zip((15, 30), cameras, strict=True):
             scene.frame_set(frame)
             self.assertEqual(scene.camera, camera)
+
+    def test_tree_slots_and_composite_geometry(self):
+        context = bpy.context
+        settings = context.scene.blender_ai_studio
+        settings.kind, settings.split_tree = "tree", True
+        settings.object_name = "Two-material tree"
+        self.assertEqual(bpy.ops.blender_ai_studio.command(operation="create_object"), {"FINISHED"})
+        tree = context.scene.objects[settings.object_name]
+        self.assertEqual({face.material_index for face in tree.data.polygons}, {0, 1})
+        original = [slot.material for slot in tree.material_slots]
+        shared = tree.copy()
+        context.collection.objects.link(shared)
+        executor.execute(context, {"action": "assign_material", "name": tree.name,
+                                   "parameters": {"slot": 1, "material": "metal"}}, confirmed=True)
+        self.assertEqual(tree.material_slots[0].material, original[0])
+        self.assertNotEqual(tree.material_slots[1].material, original[1])
+        self.assertEqual(shared.material_slots[1].material, original[1])
+        self.assertEqual({face.material_index for face in tree.data.polygons}, {0, 1})
+        legacy = execute("create_object", object_type="tree")
+        self.assertEqual(len(legacy.material_slots), 1)
+
+        obj = execute("create_composite", name="Custom beacon", parameters={
+            "location": [4, 0, 0], "parts": [
+                {"shape": "cube", "dimensions": [2, 2, 2], "surface": {"material": "stone"}},
+                {"shape": "cylinder", "dimensions": [1, 1, 2], "location": [0, 0, 2],
+                 "surface": {"material": "metal"}},
+            ],
+        })
+        self.assertEqual(tuple(obj.location), (4, 0, 0))
+        self.assertEqual([round(v) for v in obj.dimensions], [2, 2, 4])
+        self.assertEqual({face.material_index for face in obj.data.polygons}, {0, 1})
 
     def test_scene_templates_preserve_objects_and_seed(self):
         original = execute("create_object", object_type="cube", name="Keep")

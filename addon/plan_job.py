@@ -1,4 +1,4 @@
-"""Run local inference in a child Python process so Blender remains responsive."""
+"""Run provider requests in a child process so Blender remains responsive."""
 import json
 from pathlib import Path
 import subprocess
@@ -39,7 +39,7 @@ class PlanJob:
     def poll(self):
         if self.process.poll() is None:
             if monotonic() >= self.deadline:
-                raise ValueError("Истекло время ожидания ответа Ollama")
+                raise ValueError("Истекло время ожидания ответа модели")
             return None
         if self.process.returncode:
             raise ValueError("Процесс помощника завершился с ошибкой")

@@ -1,9 +1,10 @@
-"""Editable Blender Actions for motion, camera moves, and shot markers."""
+"""Editable Blender Actions for object, character, and camera motion."""
 from math import hypot, radians, tau
 
 import bpy
 from mathutils import Quaternion, Vector
 
+from .characters import motion_root
 from .rigs import BOUND_TYPES, bounds
 from .staging import creation_scope, new_collection
 
@@ -37,8 +38,7 @@ def _animate(obj, label, channels):
         raise
 
 
-def _local_object(context):
-    obj = context.active_object
+def _local_object(obj):
     if obj is None:
         raise ValueError("Выберите объект")
     if obj.library or obj.override_library or len(obj.users_scene) > 1:
@@ -47,7 +47,7 @@ def _local_object(context):
 
 
 def move_object(context, start, end, offset):
-    obj = _local_object(context)
+    obj = _local_object(motion_root(_local_object(context.active_object)))
     origin = obj.location.copy()
     _animate(obj, "Перемещение", [
         ("location", [(start, origin), (end, origin + Vector(offset))], "BEZIER"),
@@ -85,7 +85,7 @@ def _wave_channel(bone, start, end, angles):
 
 
 def wave_character(context, start, end):
-    rig = _local_object(context)
+    rig = _local_object(context.active_object)
     if rig.type != "ARMATURE":
         raise ValueError("Выберите скелет лисёнка или робота")
     upper = rig.pose.bones.get("UpperArm.L")
@@ -105,6 +105,8 @@ def camera_move(context, start, end, *, orbit, selected):
         target = context.active_object
         if target is None:
             raise ValueError("Выберите объект для кадрирования")
+        if target.type == "ARMATURE":
+            target = motion_root(target)
         objects = (target, *target.children_recursive)
     geometry = [obj for obj in objects if obj.type in BOUND_TYPES]
     if not geometry:
@@ -147,14 +149,3 @@ def camera_move(context, start, end, *, orbit, selected):
     if not any(marker.camera for marker in scene.timeline_markers):
         scene.camera = camera
     return camera
-
-
-def add_shot(context, frame):
-    scene = context.scene
-    camera = context.active_object
-    if camera is None or camera.type != "CAMERA":
-        raise ValueError("Выберите камеру для монтажного кадра")
-    if any(marker.frame == frame and marker.camera for marker in scene.timeline_markers):
-        raise ValueError("На этом кадре уже есть переключение камеры")
-    marker = scene.timeline_markers.new(camera.name, frame=frame)
-    marker.camera = camera

@@ -1,9 +1,11 @@
 """Local editable meshes assembled using BMesh."""
-from math import cos, sin, tau
+from math import cos, radians, sin, tau
 
 import bmesh
 import bpy
-from mathutils import Matrix
+from mathutils import Euler, Matrix
+
+from .materials import make_material
 
 DEFAULTS = {
     "cube": (2, 2, 2), "sphere": (2, 2, 2), "cylinder": (2, 2, 2),
@@ -97,31 +99,60 @@ def _build(mesh, kind, detail):
             _cone(mesh, (0, 0, z), radius, 0, .46, detail, 1)
 
 
-def make_object(collection, kind, name=None, dimensions=None, location=(0, 0, 0),
-                rotation=(0, 0, 0), detail=24, materials=()):
+def _part(mesh, kind, dimensions, detail, location=(0, 0, 0), rotation=(0, 0, 0),
+          slot=None, slot_count=0):
     dimensions = DEFAULTS[kind] if dimensions is None else dimensions
-    mesh = bmesh.new()
-    try:
-        _build(mesh, kind, detail)
-        bounds = [(min(v.co[i] for v in mesh.verts), max(v.co[i] for v in mesh.verts))
-                  for i in range(3)]
-        for vertex in mesh.verts:
-            for i, (low, high) in enumerate(bounds):
-                if high != low:
-                    vertex.co[i] = (vertex.co[i] - (low + high) / 2) * dimensions[i] / (high - low)
-        bmesh.ops.recalc_face_normals(mesh, faces=list(mesh.faces))
-        for face in mesh.faces:
-            face.smooth = kind in {"sphere", "torus"}
-            if face.material_index >= len(materials):
-                face.material_index = 0
-        data = bpy.data.meshes.new(name or kind.title())
-        mesh.to_mesh(data)
-    finally:
-        mesh.free()
+    before = len(mesh.verts)
+    _build(mesh, kind, detail)
+    mesh.verts.ensure_lookup_table()
+    vertices = [mesh.verts[index] for index in range(before, len(mesh.verts))]
+    bounds = [(min(v.co[i] for v in vertices), max(v.co[i] for v in vertices))
+              for i in range(3)]
+    transform = Matrix.Translation(location) @ Euler(rotation).to_matrix().to_4x4()
+    for vertex in vertices:
+        for i, (low, high) in enumerate(bounds):
+            if high != low:
+                vertex.co[i] = (vertex.co[i] - (low + high) / 2) * dimensions[i] / (high - low)
+        vertex.co = transform @ vertex.co
+    for face in {face for vert in vertices for face in vert.link_faces}:
+        face.smooth = kind in {"sphere", "torus"}
+        if slot is not None:
+            face.material_index = slot
+        elif face.material_index >= slot_count:
+            face.material_index = 0
+
+
+def _object(collection, mesh, name, materials, location, rotation):
+    bmesh.ops.recalc_face_normals(mesh, faces=list(mesh.faces))
+    data = bpy.data.meshes.new(name)
+    mesh.to_mesh(data)
     for material in materials:
         data.materials.append(material)
-    obj = bpy.data.objects.new(name or kind.title(), data)
+    obj = bpy.data.objects.new(name, data)
     collection.objects.link(obj)
     obj.location = location
     obj.rotation_euler = rotation
     return obj
+
+
+def make_object(collection, kind, name=None, dimensions=None, location=(0, 0, 0),
+                rotation=(0, 0, 0), detail=24, materials=()):
+    mesh = bmesh.new()
+    try:
+        _part(mesh, kind, dimensions, detail, slot_count=len(materials))
+        return _object(collection, mesh, name or kind.title(), materials, location, rotation)
+    finally:
+        mesh.free()
+
+
+def make_composite(collection, name, parts, location=(0, 0, 0), rotation=(0, 0, 0)):
+    mesh = bmesh.new()
+    materials = []
+    try:
+        for index, part in enumerate(parts):
+            materials.append(make_material(**part.get("surface", {})))
+            _part(mesh, part["shape"], part["dimensions"], 24, part.get("location", (0, 0, 0)),
+                  tuple(map(radians, part.get("rotation", (0, 0, 0)))), slot=index)
+        return _object(collection, mesh, name, materials, location, rotation)
+    finally:
+        mesh.free()

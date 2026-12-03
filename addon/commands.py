@@ -4,6 +4,8 @@ import math
 
 OBJECTS = ("cube", "sphere", "cylinder", "cone", "plane", "torus",
            "table", "chair", "cabinet", "building", "tree")
+PRIMITIVES = OBJECTS[:6]
+MAX_PARTS = 24
 MATERIALS = ("metal", "wood", "glass", "plastic", "stone", "concrete", "emission")
 LIGHTING = ("studio", "day", "night", "cinematic", "emergency")
 ENVIRONMENTS = ("forest", "mountains", "coast")
@@ -40,11 +42,35 @@ TRANSFORM = {
     "rotation": vector(3, -36000, 36000),
     "dimensions": vector(3, .001, 10000),
 }
+
+
+def _surface(value):
+    return (isinstance(value, dict) and bool(value)
+            and all(key in SURFACE and SURFACE[key](field) for key, field in value.items()))
+
+
+def _tree_materials(value):
+    return (isinstance(value, dict) and value.keys() == {"trunk", "foliage"}
+            and all(map(_surface, value.values())))
+
+
+def _parts(value):
+    fields = {"shape": lambda v: v in PRIMITIVES, **TRANSFORM,
+              "surface": _surface}
+    return (isinstance(value, list) and 1 <= len(value) <= MAX_PARTS
+            and all(isinstance(part, dict) and {"shape", "dimensions"} <= part.keys()
+                    and all(key in fields and fields[key](field) for key, field in part.items())
+                    for part in value))
+
+
 PARAMETERS = {
-    "create_object": {**SURFACE, **TRANSFORM, "detail": lambda v: type(v) is int and 6 <= v <= 64},
+    "create_object": {**SURFACE, **TRANSFORM, "part_materials": _tree_materials,
+                      "detail": lambda v: type(v) is int and 6 <= v <= 64},
+    "create_composite": {"parts": _parts, "location": TRANSFORM["location"],
+                         "rotation": TRANSFORM["rotation"]},
     "modify_object": {**TRANSFORM, "new_name": name},
     "delete_object": {},
-    "assign_material": SURFACE,
+    "assign_material": {**SURFACE, "slot": lambda v: type(v) is int and 0 <= v < 32767},
     "create_light": {"preset": lambda v: v in LIGHTING},
     "create_camera": {"target": name},
     "generate_scene": {
@@ -57,6 +83,7 @@ PARAMETERS = {
 }
 REQUIRED = {
     "create_object": {"object_type": lambda v: v in OBJECTS},
+    "create_composite": {"name": name},
     **{action: {"name": name} for action in DESTRUCTIVE},
 }
 
@@ -87,6 +114,11 @@ def validate(command):
             raise ValueError(f"Недопустимый параметр: {key}")
     if action == "modify_object" and not params:
         raise ValueError("Укажите хотя бы один изменяемый параметр")
+    if "part_materials" in params and (command["object_type"] != "tree"
+                                       or params.keys() & SURFACE.keys()):
+        raise ValueError("Материалы по частям доступны для дерева вместо общего материала")
+    if action == "create_composite" and "parts" not in params:
+        raise ValueError("Укажите части составного объекта")
     if (action == "generate_scene" and params.get("template", "room") not in ENVIRONMENTS
             and params.keys() & ENVIRONMENT_DEFAULTS.keys()):
         raise ValueError("Параметры рельефа и распределения доступны для шаблонов окружения")

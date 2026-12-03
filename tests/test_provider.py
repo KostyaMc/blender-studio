@@ -1,9 +1,9 @@
-"""Verify the Ollama contract without sending any network requests."""
+"""Verify provider contracts without sending any network requests."""
 import json
 import unittest
 from unittest.mock import patch
 
-from addon.provider import OllamaProvider, validate_plan
+from addon.provider import OllamaProvider, OpenAIProvider, validate_plan
 
 
 class ProviderTests(unittest.TestCase):
@@ -18,6 +18,7 @@ class ProviderTests(unittest.TestCase):
         port, endpoint, body = request.call_args_list[1].args
         self.assertEqual((port, endpoint, body["model"]), (1234, "/api/chat", "local:latest"))
         self.assertFalse(body["stream"])
+        self.assertFalse(body["think"])
         self.assertIn("commands", body["format"]["properties"])
 
     def test_rejects_remote_or_uninstalled_model_before_chat(self):
@@ -34,3 +35,22 @@ class ProviderTests(unittest.TestCase):
                      [{"action": "create_camera"}] * 9]:
             with self.subTest(plan=plan), self.assertRaises(ValueError):
                 validate_plan(plan)
+
+    def test_cloud_validates_composite_plan(self):
+        command = {"action": "create_composite", "name": "Beacon", "parameters": {"parts": [
+            {"shape": "cylinder", "dimensions": [2, 2, 3]},
+            {"shape": "sphere", "dimensions": [1, 1, 1], "location": [0, 0, 2]},
+        ]}}
+        choice = {"finish_reason": "stop", "message": {"content": json.dumps({"commands": [command]})}}
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}), patch(
+                "addon.provider._json_request", return_value={"choices": [choice]}) as request:
+            provider = OpenAIProvider("test-model")
+            self.assertEqual(provider.plan("Создай маяк", {}), [command])
+            conn, _, endpoint, body, headers = request.call_args.args
+            self.assertEqual((conn.host, endpoint), ("api.openai.com", "/v1/chat/completions"))
+            self.assertEqual(headers["Authorization"], "Bearer test-key")
+            self.assertEqual(body["response_format"], {"type": "json_object"})
+            command["parameters"]["parts"][0]["shape"] = "invalid"
+            choice["message"]["content"] = json.dumps({"commands": [command]})
+            with self.assertRaisesRegex(ValueError, "parts"):
+                provider.plan("Создай маяк", {})
