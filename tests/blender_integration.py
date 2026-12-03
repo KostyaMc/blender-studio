@@ -14,10 +14,11 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import addon
-from addon import executor
-from addon.assistant import apply_plan
+from addon import executor, render_review
+from addon.assistant import _scene_summary, apply_plan
 from addon.cleanup import _cleanup_timer, _schedule, purge_empty
 from addon.commands import LIGHTING, MATERIALS, OBJECTS, SCENES
+from addon.inspector import inspect
 from addon.rigs import bounds
 
 
@@ -137,6 +138,100 @@ class IntegrationTests(unittest.TestCase):
             for corner in product(*zip(*box)):
                 p = world_to_camera_view(scene, cam, Vector(corner))
                 self.assertTrue(0 < p.x < 1 and 0 < p.y < 1 and p.z > 0, p)
+
+    def test_render_fix_creates_camera_for_visible_geometry(self):
+        context = bpy.context
+        scene = context.scene
+        with self.assertRaisesRegex(RuntimeError, "Добавьте геометрию"):
+            bpy.ops.blender_ai_studio.render_fix()
+        obj = execute("create_object", object_type="cube")
+        distant = execute("create_object", object_type="cube", parameters={"location": [500, 0, 0]})
+        distant.hide_render = True
+        hidden = bpy.data.collections.new("Hidden from render")
+        scene.collection.children.link(hidden)
+        hidden.hide_render = True
+        hidden_obj = distant.copy()
+        hidden.objects.link(hidden_obj)
+        hidden_obj.hide_render = False
+        self.assertEqual(bpy.ops.blender_ai_studio.render_fix(), {"FINISHED"})
+        context.view_layer.update()
+        self.assertEqual(scene.camera.type, "CAMERA")
+        self.assertLess(scene.camera.data.ortho_scale, 10)
+        p = world_to_camera_view(scene, scene.camera, obj.location)
+        self.assertAlmostEqual(p.x, .5, places=4)
+        self.assertAlmostEqual(p.y, .5, places=4)
+
+    def test_render_preview_and_exposure_fix(self):
+        context = bpy.context
+        scene = context.scene
+        camera = execute("create_camera")
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 32
+        scene.cycles.use_denoising = False
+        world = bpy.data.worlds.new("Calibration world")
+        scene.world = world
+        world.node_tree.nodes.get("Background").inputs["Color"].default_value = (.18, .18, .18, 1)
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.exposure = -6
+        render = scene.render
+        render.resolution_x, render.resolution_y, render.resolution_percentage = 640, 480, 73
+        render.image_settings.file_format = "JPEG"
+        render.image_settings.color_mode = "RGB"
+        render.use_border = True
+        render.filepath = "//my-render.jpg"
+        saved = (640, 480, 73, True, True, True, "//my-render.jpg", "JPEG", "RGB", 32)
+        images = set(bpy.data.images)
+
+        before = render_review.preview(context)
+        self.assertEqual(before.exposure_step, 1, before)
+        self.assertEqual(scene.view_settings.exposure, -6)
+        self.assertEqual(bpy.ops.blender_ai_studio.render_fix(), {"FINISHED"})
+        self.assertEqual(scene.view_settings.exposure, -5)
+        self.assertGreater(render_review.preview(context).median, before.median)
+        self.assertEqual(scene.camera, camera)
+        self.assertEqual((render.resolution_x, render.resolution_y, render.resolution_percentage,
+                          render.use_border, render.use_compositing, render.use_sequencer,
+                          render.filepath, render.image_settings.file_format,
+                          render.image_settings.color_mode, scene.cycles.samples), saved)
+        self.assertFalse(any(image.name == "preview.png" for image in set(bpy.data.images) - images))
+
+        render.image_settings.media_type = "VIDEO"
+        with patch("addon.render_review._brightness", side_effect=ValueError("Invalid preview")):
+            with self.assertRaisesRegex(ValueError, "Invalid preview"):
+                render_review.preview(context)
+        self.assertEqual(render.image_settings.media_type, "VIDEO")
+        self.assertEqual(render.image_settings.file_format, "FFMPEG")
+        self.assertEqual(render.filepath, "//my-render.jpg")
+        self.assertEqual(scene.view_settings.exposure, -5)
+        self.assertNotIn("preview.png", bpy.data.images)
+
+    def test_render_fix_leaves_animated_exposure_unchanged(self):
+        scene = bpy.context.scene
+        execute("create_camera")
+        scene.view_settings.exposure = -5
+        scene.keyframe_insert(data_path="view_settings.exposure")
+        with patch("addon.render_review.preview", return_value=render_review.Brightness(.04, 1, 0)):
+            self.assertEqual(bpy.ops.blender_ai_studio.render_fix(), {"FINISHED"})
+        self.assertEqual(scene.view_settings.exposure, -5)
+
+    def test_compact_inspection_preserves_counts_and_export(self):
+        context = bpy.context
+        mesh = execute("create_object", object_type="cube")
+        for index in range(50):
+            context.collection.objects.link(bpy.data.objects.new(f"Empty {index}", None))
+        context.view_layer.objects.active = mesh
+        exported = inspect(context.scene, mesh)
+        with patch("addon.inspector._collection", side_effect=AssertionError("Unexpected serialization")):
+            sidebar = inspect(context.scene, mesh, detail="sidebar")
+            assistant = _scene_summary(context)
+        self.assertEqual(sidebar["counts"], exported["counts"])
+        self.assertEqual(assistant["counts"], exported["counts"])
+        self.assertEqual(assistant["active_object"], exported["active_object"])
+        self.assertEqual(len(assistant["objects"]), 48)
+        self.assertEqual(len(exported["objects"]), 51)
+        self.assertIn("matrix_world", exported["objects"][0])
+        self.assertNotIn("matrix_world", assistant["objects"][0])
 
     def test_motion_presets_and_existing_action(self):
         context = bpy.context

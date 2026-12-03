@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "blender_ai_studio"
-version = "0.6.0"
+version = "0.8.0"
 name = "Blender AI Studio"
 tagline = "Create and inspect editable procedural scenes"
 maintainer = "Blender AI Studio contributors"
@@ -9,5 +9,5 @@ blender_version_min = "5.1.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
-files = "Import 3D assets and JSON commands, export scene descriptions"
+files = "Import assets and JSON, export scenes, analyze temporary renders"
 network = "Connect to a local Ollama server on loopback for plan generation"

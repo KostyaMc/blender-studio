@@ -8,7 +8,7 @@ from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorPro
                        IntProperty, PointerProperty, StringProperty)
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from . import animation
+from . import animation, render_review
 from .commands import (DESTRUCTIVE, DISTRIBUTIONS, ENVIRONMENT_DEFAULTS, ENVIRONMENTS,
                        LIGHTING, MATERIALS, OBJECTS, parse)
 from .executor import LOGGER, execute
@@ -437,12 +437,94 @@ def _draw_collection(layout, collection, depth=0):
         _draw_collection(layout, child, depth + 1)
 
 
+def _show_render_report(operator, context, lines):
+    operator.report({"INFO"}, " · ".join(lines))
+    if not bpy.app.background:
+        def draw(menu, _context):
+            for line in lines:
+                menu.layout.label(text=line)
+
+        context.window_manager.popup_menu(draw, title="Проверка рендера", icon="RENDER_STILL")
+
+
+def _brightness_lines(brightness):
+    lines = [f"Медианная яркость: {brightness.median:.0%}",
+             f"Тёмные пиксели: {brightness.shadows:.0%} · Светлые: {brightness.highlights:.0%}"]
+    if brightness.median <= .01:
+        lines.append("Кадр почти чёрный. Проверьте освещение и положение камеры.")
+    elif brightness.exposure_step:
+        lines.append(f"Пробная поправка экспозиции: {brightness.exposure_step:+d} EV.")
+    return lines
+
+
+class STUDIO_OT_render_check(bpy.types.Operator):
+    bl_idname = "blender_ai_studio.render_check"
+    bl_label = "Проверить рендер"
+    bl_description = "Оценить яркость пробного рендера текущего кадра"
+
+    @classmethod
+    def poll(cls, context):
+        return (context.mode == "OBJECT" and context.scene.camera is not None
+                and not bpy.app.is_job_running("RENDER"))
+
+    def execute(self, context):
+        try:
+            brightness = render_review.preview(context)
+        except (OSError, ValueError, RuntimeError) as error:
+            return _failure(self, error)
+        _show_render_report(self, context, _brightness_lines(brightness))
+        return {"FINISHED"}
+
+
+class STUDIO_OT_render_fix(bpy.types.Operator):
+    bl_idname = "blender_ai_studio.render_fix"
+    bl_label = "Исправить сцену"
+    bl_description = "Добавить недостающую камеру или скорректировать экспозицию по новому рендеру"
+    bl_options = {"UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and not bpy.app.is_job_running("RENDER")
+
+    def invoke(self, context, event):
+        message = ("Добавить камеру и кадрировать сцену?" if context.scene.camera is None
+                   else "Проверить текущий кадр и при необходимости изменить экспозицию сцены?")
+        return context.window_manager.invoke_confirm(self, event, message=message)
+
+    def execute(self, context):
+        try:
+            brightness, camera_added, step = render_review.fix_scene(context)
+        except (OSError, ValueError, RuntimeError) as error:
+            return _failure(self, error)
+        if camera_added:
+            lines = ["Добавлена активная камера. Теперь можно проверить рендер."]
+        else:
+            lines = _brightness_lines(brightness)
+            lines.append(f"Экспозиция изменена на {step:+g} EV." if step
+                         else "Экспозиция оставлена без изменений.")
+        _show_render_report(self, context, lines)
+        return {"FINISHED"}
+
+
+class STUDIO_PT_render_review(StudioPanel, bpy.types.Panel):
+    bl_label = "Проверка рендера"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        layout = self.layout
+        if context.scene.camera is None:
+            layout.label(text="Нет активной камеры", icon="ERROR")
+        layout.operator(STUDIO_OT_render_check.bl_idname, icon="RENDER_STILL")
+        layout.operator_context = "INVOKE_DEFAULT"
+        layout.operator(STUDIO_OT_render_fix.bl_idname, icon="TOOL_SETTINGS")
+
+
 class STUDIO_PT_inspector(StudioPanel, bpy.types.Panel):
     bl_label = "Инспектор сцены"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
-        snapshot = inspect(context.scene, context.active_object)
+        snapshot = inspect(context.scene, context.active_object, detail="sidebar")
         layout = self.layout
         labels = {"objects": "Объекты", "vertices": "Вершины",
                   "polygons": "Полигоны", "lights": "Источники света"}
@@ -475,6 +557,7 @@ CLASSES = (StudioSettings, STUDIO_OT_character, STUDIO_PT_characters,
            STUDIO_OT_motion, STUDIO_PT_motion,
            STUDIO_OT_command, STUDIO_OT_import, STUDIO_OT_export,
            STUDIO_PT_objects, STUDIO_PT_materials, STUDIO_PT_scenes, STUDIO_PT_rigs,
+           STUDIO_OT_render_check, STUDIO_OT_render_fix, STUDIO_PT_render_review,
            STUDIO_PT_inspector, STUDIO_PT_commands)
 LOG_HANDLER = logging.StreamHandler()
 LOG_HANDLER.setFormatter(logging.Formatter("[AI Studio] %(levelname)s %(message)s"))

@@ -28,13 +28,7 @@ _state = Session()
 
 def _scene_summary(context):
     context.view_layer.update()
-    snapshot = inspect(context.scene, context.active_object)
-    return {
-        "scene": snapshot["scene"], "counts": snapshot["counts"],
-        "active_object": snapshot["active_object"], "materials": snapshot["materials"][:32],
-        "objects": [{key: item[key] for key in ("name", "type", "location", "dimensions")}
-                    for item in snapshot["objects"][:48]],
-    }
+    return inspect(context.scene, context.active_object, detail="assistant")
 
 
 def apply_plan(context, commands):

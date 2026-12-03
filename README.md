@@ -1,4 +1,4 @@
-# Blender AI Studio 0.6.0
+# Blender AI Studio 0.8.0
 
 **English** · [Русский](README.ru.md)
 
@@ -6,7 +6,7 @@ A Blender extension for local procedural generation, scene inspection, and runni
 
 ## Development status
 
-Version 0.6.0 adds **Внешние 3D-ресурсы** (External 3D Assets) to the AI Studio sidebar. You can import GLB, glTF, OBJ, and STL files exported by external generators and append editable assets from `.blend` libraries. See [External 3D assets](#external-3d-assets) for the workflow.
+Version 0.8.0 combines the render analysis and scene corrections planned for 0.7 with the inspection optimizations and expanded tests planned for 0.8. The sidebar can check a small render of the current frame, frame a scene that lacks an active camera, and correct markedly dark or bright frames after confirmation. The inspector and Ollama summary avoid building the full JSON export on each call. See [Render review](#render-review) for a manual check.
 
 The **Анимация и монтаж** (Animation and Editing) panel provides object moves, character waves, orbit and dolly cameras, and camera cuts. See [Animation and editing](#animation-and-editing) for the workflow.
 
@@ -18,14 +18,14 @@ Another open task is to display characters and all other objects in a neutral co
 
 Two animation tasks remain open. Fix character movement so the rig follows the mesh, and remove the marker-based **Переключение камеры** (Camera Cut) action from the Animation and Editing panel.
 
-The [roadmap](ROADMAP.md) lists render analysis and automatic scene corrections for 0.7. The open tasks above, per-part material editing, and cloud adapters are planned for 1.0, the first stable release.
+The open tasks above, per-part material editing, and cloud adapters are planned for 1.0, the first stable release. See the [roadmap](ROADMAP.md).
 
 ## Installation
 
 Requires Blender 5.1 or later. Tested with Blender 5.1.0 on Windows. No additional packages are required.
 
 1. In Blender, open **Edit → Preferences → Get Extensions**.
-2. In the top-right menu, choose **Install from Disk** and select **blender_ai_studio-0.6.0.zip** from the [GitHub release](https://github.com/KostyaMc/blender-studio/releases/tag/v0.6.0), or build it into `dist` using the [build instructions](#development). If needed, enable Blender AI Studio under **Add-ons**.
+2. In the top-right menu, choose **Install from Disk** and select **blender_ai_studio-0.8.0.zip** from the [GitHub release](https://github.com/KostyaMc/blender-studio/releases/tag/v0.8.0), or build it into `dist` using the [build instructions](#development). If needed, enable Blender AI Studio under **Add-ons**.
 3. In the **3D Viewport**, switch to **Object Mode**, press **N**, and select the **AI Studio** tab.
 
 ## Features
@@ -37,6 +37,15 @@ Requires Blender 5.1 or later. Tested with Blender 5.1.0 on Windows. No addition
 - **Lighting and cameras** offer five lighting presets. The camera can frame the entire scene or the active geometry object. Press **NumPad 0** to look through the active camera.
 - **Scene inspector** reports object, light, vertex, and polygon counts, lists materials, cameras, and collections, and shows the active object's dimensions. The JSON export includes object metadata, transforms, materials, hierarchy, and procedural collection settings.
 - **JSON commands** import one JSON object per file. Modifying or deleting an object or replacing its material requires confirmation. With Global Undo enabled, press **Ctrl+Z** to undo changes. Logs appear in Blender's system console.
+
+## Render review
+
+1. In a new Blender file, delete the camera and keep the cube. Open **N → AI Studio → Проверка рендера** (Render Review).
+2. Click **Исправить сцену** (Fix Scene) and confirm. A new active camera frames the cube. Press **NumPad 0** to check the framing.
+3. Click **Проверить рендер** (Check Render). Blender renders the current frame and reports median brightness and the share of dark and bright pixels.
+4. For an exposure test, use **Cycles** or **Eevee**. In the World shader, set the Background color to linear RGB `0.18, 0.18, 0.18` and Strength to `1`. Under **Render Properties → Color Management**, set **View Transform** to **Standard** and **Exposure** to **−6**. Check the render, then click **Fix Scene** and confirm. The report should show **+1 EV**, Exposure should read **−5**, and a new preview should be brighter. Press **Ctrl+Z** to undo the correction.
+
+The preview uses a single camera and caps the long edge at 320 pixels. Cycles and Eevee use at most 16 samples. The render replaces Blender's Render Result. The preview bypasses the compositor, sequencer, and render border, and skips transparent pixels. Exposure correction is a one-stop heuristic based on the visible pixels at the current frame. The tool leaves exposure as-is for scenes with scene-level animation, compositing or sequencer output, and custom output color management.
 
 ## External 3D assets
 
