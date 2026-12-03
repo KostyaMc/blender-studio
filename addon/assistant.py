@@ -1,6 +1,7 @@
 """Review model proposals before applying them in one Blender Undo step."""
 from dataclasses import dataclass
 import json
+from pathlib import Path
 from textwrap import wrap
 
 import bpy
@@ -13,6 +14,10 @@ from .plan_job import PlanJob
 from .provider import validate_plan
 from .staging import creation_scope
 from .ui import StudioPanel, _failure
+
+
+with Path(__file__).with_name("provider_defaults.json").open(encoding="utf-8") as config:
+    OPENAI_MODEL = json.load(config)["openai"]["model"]
 
 
 @dataclass
@@ -83,7 +88,7 @@ class AssistantSettings(bpy.types.PropertyGroup):
         ("ollama", "Ollama", "Локальный сервер"), ("openai", "OpenAI", "Облачный API"),
     ])
     model: StringProperty(name="Модель", maxlen=128)
-    cloud_model: StringProperty(name="Модель OpenAI", maxlen=128)
+    cloud_model: StringProperty(name="Модель OpenAI", maxlen=128, default=OPENAI_MODEL)
     port: IntProperty(name="Локальный порт", min=1, max=65535, default=11434)
     prompt: StringProperty(name="Запрос", maxlen=1200)
 

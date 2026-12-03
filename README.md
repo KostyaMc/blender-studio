@@ -10,7 +10,11 @@ Version 1.0.0 implements the seven tasks in the [roadmap](ROADMAP.md). The assis
 
 Solid view uses a neutral color. New characters move with their rigs when you move the mesh. The animation panel offers object moves, character waves, orbit and dolly cameras. First-run setup lets you choose which panels appear.
 
-The local release package is built in `dist`. Installation in a clean Blender profile, module preferences across restarts, integration tests, and offline provider tests pass. A live Ollama plan from `qwen3:4b` was applied in Blender and created a lighthouse from three parts, studio lighting, and a camera. Broader model testing, a live OpenAI API check, and GitHub publication remain open.
+The installation archive is built locally in `dist`. Installation in a clean Blender profile, module preferences across restarts, integration tests, and offline provider tests pass. A live Ollama plan from `qwen3:4b` was applied in Blender and created a lighthouse from three parts, studio lighting, and a camera. Broader model testing, a live OpenAI API check, and uploading the ZIP to GitHub Releases remain open.
+
+The current source uses `gpt-5.4-mini` as the default OpenAI model.
+
+An open task after 1.0 is to find, evaluate, and integrate a free model specialized in generating new 3D geometry from text, then verify its output in Blender. The current Ollama model generates plans that assemble built-in primitives.
 
 ## Installation
 
@@ -82,7 +86,7 @@ See the [JSON command reference in Russian](docs/commands.md) for all actions an
 
 ## AI assistant and collection cleanup
 
-Open **N → AI Studio → ИИ-помощник**. For **Ollama**, run a local server with an installed model and enter its name from `ollama list` and port (11434 by default). For **OpenAI**, launch Blender with `OPENAI_API_KEY` in its environment, select OpenAI and enter a model that supports JSON mode. OpenAI receives the prompt. Ollama receives the prompt and a local scene summary. Blender must allow online access for either provider.
+Open **N → AI Studio → ИИ-помощник**. For **Ollama**, run a local server with an installed model and enter its name from `ollama list` and port (11434 by default). For **OpenAI**, launch Blender with `OPENAI_API_KEY` in its environment and select OpenAI. The model defaults to `gpt-5.4-mini` and can be changed in the panel. OpenAI receives the prompt. Ollama receives the prompt and a local scene summary. Blender must allow online access for either provider.
 
 Try “Create a lighthouse with a cylindrical tower, a ring-shaped balcony and a red lantern, then add studio lights and a camera.” Generate the plan, review the commands and confirm to apply it in one Undo step. Custom meshes are assembled from up to 24 editable primitive parts per object. A plan can contain up to eight commands. See the [Russian guide](README.ru.md#ии-помощник) for local-only Ollama configuration.
 
